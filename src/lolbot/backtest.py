@@ -66,6 +66,20 @@ def last_before(prices: pd.DataFrame, key: str, cutoffs: pd.DataFrame, max_stale
     return m[m["stale_h"] <= max_stale.total_seconds() / 3600]
 
 
+def _last_game_before_series() -> pd.Series:
+    """For each series, the latest start of any game either team played before it."""
+    g = pd.read_parquet(PROC / "games.parquet", columns=["date", "series_id", "blue_key", "red_key"])
+    tg = pd.concat([g[["date", "series_id", "blue_key"]].rename(columns={"blue_key": "team"}),
+                    g[["date", "series_id", "red_key"]].rename(columns={"red_key": "team"})])
+    first = tg.groupby(["series_id", "team"])["date"].min().rename("s_start").reset_index()
+    tg = tg.sort_values("date")
+    first = first.sort_values("s_start")
+    m = pd.merge_asof(first, tg.rename(columns={"series_id": "other"}), left_on="s_start",
+                      right_on="date", by="team", direction="backward", allow_exact_matches=False)
+    m = m[m["other"] != m["series_id"]]
+    return m.groupby("series_id")["date"].max()
+
+
 def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: float) -> pd.DataFrame:
     mt = pd.read_parquet(MK / "matched.parquet")
     mt = mt[mt["series_id"].notna() & ~mt["ambiguous"].fillna(True).astype(bool)]
@@ -74,6 +88,15 @@ def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: floa
     mt["p_model"] = np.where(mt["x_is_a"].astype(bool), mt["p_series_a"], 1 - mt["p_series_a"])
     mt["won"] = np.where(mt["x_is_a"].astype(bool), mt["a_win"], 1 - mt["a_win"])
     mt["cutoff"] = mt["start"] - pd.Timedelta(hours=lead_h)
+    if lead_h > 0:
+        # Betting `lead_h` hours early: the model's inputs include every game before the
+        # series, so drop series where either team played between the bet and the start.
+        last = _last_game_before_series()
+        lg = mt["series_id"].map(last)
+        n0 = mt["series_id"].nunique()
+        mt = mt[~(lg >= mt["cutoff"]).fillna(False)]
+        print(f"lead {lead_h}h: dropped {n0 - mt['series_id'].nunique()} of {n0} series "
+              f"where a team played between the bet and the match")
     stale = pd.Timedelta(hours=max_stale_h)
     out = []
 
