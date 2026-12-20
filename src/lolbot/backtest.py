@@ -127,37 +127,102 @@ def accuracy_report(rows: pd.DataFrame) -> None:
             print("  2nd half blend  ", scores(te["won"], pb))
 
 
-def betting_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float) -> None:
-    print("\n=== Flat-stake betting simulation (1 contract = $1 payout per bet) ===")
-    print("Kalshi: buy at ask + fee. Polymarket: buy at price + "
-          f"{poly_spread:.3f} (assumed half-spread) + {poly_fee:.3f} fee.")
+def make_bets(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
+              prob_col: str = "p_model") -> pd.DataFrame:
+    """Every buyable side with its cost and our probability; edge = p - cost."""
     bets = []
     for r in rows.itertuples(index=False):
+        p = getattr(r, prob_col)
         if r.venue == "kalshi":
             # Each Kalshi market is one team's YES; its sibling covers the other team.
-            cost, p_model, won = r.buy_cost, r.p_model, r.won
-            bets.append((r.venue, r.series_id, r.start, r.league, p_model, cost, won))
+            bets.append((r.venue, r.series_id, r.start, r.league, p, r.buy_cost, r.won))
         else:
             # Polymarket: either outcome can be bought.
             c0 = r.p_mkt + poly_spread + poly_fee
             c1 = (1 - r.p_mkt) + poly_spread + poly_fee
-            bets.append((r.venue, r.series_id, r.start, r.league, r.p_model, c0, r.won))
-            bets.append((r.venue, r.series_id, r.start, r.league, 1 - r.p_model, c1, 1 - r.won))
+            bets.append((r.venue, r.series_id, r.start, r.league, p, c0, r.won))
+            bets.append((r.venue, r.series_id, r.start, r.league, 1 - p, c1, 1 - r.won))
     b = pd.DataFrame(bets, columns=["venue", "series_id", "start", "league", "p", "cost", "won"])
     b["edge"] = b["p"] - b["cost"]
+    return b
+
+
+def _select(b: pd.DataFrame, th: float) -> pd.DataFrame:
+    """Bets with edge >= th, at most one per series (the largest edge)."""
+    return b[b["edge"] >= th].sort_values("edge", ascending=False).drop_duplicates("series_id")
+
+
+def _roi(x: pd.DataFrame) -> float:
+    return (x["won"] - x["cost"]).sum() / x["cost"].sum() if len(x) else float("nan")
+
+
+def _roi_ci(x: pd.DataFrame, n_boot: int = 2000, seed: int = 0) -> tuple[float, float]:
+    if len(x) < 10:
+        return float("nan"), float("nan")
+    rng = np.random.default_rng(seed)
+    won, cost = x["won"].to_numpy(float), x["cost"].to_numpy(float)
+    idx = rng.integers(0, len(x), size=(n_boot, len(x)))
+    rois = (won[idx] - cost[idx]).sum(1) / cost[idx].sum(1)
+    return float(np.quantile(rois, 0.05)), float(np.quantile(rois, 0.95))
+
+
+THRESHOLDS = (0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20)
+
+
+def walk_forward_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
+                        min_bets: int = 50) -> None:
+    """Honest test: blend and threshold are chosen on the first half only."""
+    print("\n=== Walk-forward: fit on 1st half of the window, bet on 2nd half only ===")
+    for venue, g in rows.groupby("venue"):
+        g = g.copy()
+        split = g["start"].sort_values().iloc[len(g) // 2]
+        h1, h2 = g[g["start"] < split], g[g["start"] >= split]
+        one = h1.sort_values("x_is_a", ascending=False).drop_duplicates("series_id")
+        if len(one) < 100 or len(h2) < 50:
+            print(f"{venue}: not enough data")
+            continue
+        # Antisymmetric blend (no intercept) so P(A) + P(B) = 1.
+        X = lambda d: np.c_[_logit(d["p_mkt"]), _logit(d["p_model"])]
+        lr = LogisticRegression(alpha=1e-6, fit_intercept=False).fit(X(one), one["won"])
+        g["p_blend"] = lr.predict_proba(X(g))[:, 1]
+        print(f"\n{venue}: split at {split:%Y-%m-%d}; blend weights market={lr.coef_[0][0]:.2f} "
+              f"model={lr.coef_[0][1]:.2f} (fit on {len(one)} series)")
+        for col in ("p_model", "p_blend"):
+            b = make_bets(g, poly_spread, poly_fee, col)
+            b1, b2 = b[b["start"] < split], b[b["start"] >= split]
+            best_th, best_roi = None, -np.inf
+            for th in THRESHOLDS:
+                x = _select(b1, th)
+                if len(x) >= min_bets and _roi(x) > best_roi:
+                    best_th, best_roi = th, _roi(x)
+            if best_th is None:
+                print(f"  {col}: no threshold with >= {min_bets} bets in 1st half")
+                continue
+            x2 = _select(b2, best_th)
+            lo, hi = _roi_ci(x2)
+            print(f"  {col:8} threshold chosen on 1st half: edge>={best_th:.2f} "
+                  f"(1st-half ROI {best_roi:+.1%}) -> 2nd half: {len(x2)} bets, "
+                  f"ROI {_roi(x2):+.1%}  [90% CI {lo:+.1%} .. {hi:+.1%}], "
+                  f"avg price {x2['cost'].mean():.3f}")
+
+
+def betting_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float) -> None:
+    print("\n=== Flat-stake betting simulation (1 contract = $1 payout per bet) ===")
+    print("Kalshi: buy at ask + fee. Polymarket: buy at price + "
+          f"{poly_spread:.3f} (assumed half-spread) + {poly_fee:.3f} fee.")
+    print("NOTE: thresholds here are not chosen out-of-sample; see walk-forward below.")
+    b = make_bets(rows, poly_spread, poly_fee)
     for venue, g in b.groupby("venue"):
         print(f"\n{venue}:")
         print(f"  {'edge>=':>7} {'bets':>6} {'win%':>6} {'avg cost':>9} {'profit':>8} {'ROI':>7} {'ROI 1st half':>13} {'ROI 2nd half':>13}")
         mid = g["start"].sort_values().iloc[len(g) // 2] if len(g) else None
-        for th in (0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.15):
-            x = g[g["edge"] >= th].sort_values("edge", ascending=False).drop_duplicates("series_id")
+        for th in THRESHOLDS:
+            x = _select(g, th)
             if not len(x):
                 continue
             prof = (x["won"] - x["cost"]).sum()
-            roi = prof / x["cost"].sum()
-            h1, h2 = x[x["start"] < mid], x[x["start"] >= mid]
-            r1 = (h1["won"] - h1["cost"]).sum() / h1["cost"].sum() if len(h1) else float("nan")
-            r2 = (h2["won"] - h2["cost"]).sum() / h2["cost"].sum() if len(h2) else float("nan")
+            roi = _roi(x)
+            r1, r2 = _roi(x[x["start"] < mid]), _roi(x[x["start"] >= mid])
             print(f"  {th:>7.2f} {len(x):>6} {x['won'].mean():>6.1%} {x['cost'].mean():>9.3f} "
                   f"{prof:>8.1f} {roi:>7.1%} {r1:>13.1%} {r2:>13.1%}")
 
@@ -180,6 +245,7 @@ def main(argv=None) -> int:
           f"({rows.groupby('venue').size().to_dict()})")
     accuracy_report(rows)
     betting_report(rows, a.poly_spread, a.poly_fee)
+    walk_forward_report(rows, a.poly_spread, a.poly_fee)
     rows.to_parquet(PROC / f"backtest_rows_{a.model}.parquet", index=False)
     return 0
 
