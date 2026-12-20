@@ -214,14 +214,328 @@ def replay(date: str, days: int = 3) -> None:
     print("  backtest predictions vs results:  ", scores(pr.loc[ok, "a_win"], pr.loc[ok, "bt_p_series_a"]))
 
 
+# ----------------------------------------------------------------------------- strategy
+
+def write_strategy(rows_file: str = "backtest_rows_gbmlast.parquet", min_bets: int = 40) -> dict:
+    """Freeze the betting rule the rolling backtest would use next: per venue, the
+    market/model blend fitted on all history and the threshold + league scope with the
+    best historical ROI (>= min_bets bets). Written to data/paper/strategy.json."""
+    from lolbot.backtest import THRESHOLDS, _fit_blend, _blend, _roi, make_bets
+    from lolbot.evaluate import MAJOR_LEAGUES
+    rows = pd.read_parquet(PROC / rows_file)
+    strat = {"created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "rows_file": rows_file,
+             "history": f"{rows['start'].min():%Y-%m-%d}..{rows['start'].max():%Y-%m-%d}", "venues": {}}
+    for venue, g in rows.groupby("venue"):
+        lr = _fit_blend(g)
+        g = g.assign(p_blend=_blend(lr, g))
+        b = make_bets(g, 0.01, 0.0, "p_blend")
+        b["minor"] = ~b["league"].isin(MAJOR_LEAGUES)
+        best = None
+        for scope in ("all", "minor"):
+            pool = b if scope == "all" else b[b["minor"]]
+            for th in THRESHOLDS:
+                x = pool[pool["edge"] >= th].sort_values("edge", ascending=False).drop_duplicates("series_id")
+                if len(x) >= min_bets and (best is None or _roi(x) > best[2]):
+                    best = (scope, th, _roi(x), len(x))
+        strat["venues"][venue] = {"w_market": float(lr.coef_[0][0]), "w_model": float(lr.coef_[0][1]),
+                                  "scope": best[0], "min_edge": best[1],
+                                  "hist_roi": round(best[2], 4), "hist_bets": best[3]}
+    PAPER.mkdir(parents=True, exist_ok=True)
+    (PAPER / "strategy.json").write_text(json.dumps(strat, indent=2), encoding="utf-8")
+    print(json.dumps(strat, indent=2))
+    return strat
+
+
+# ----------------------------------------------------------------------------- markets
+
+def _get(url, params=None):
+    if params:
+        url = f"{url}?{urllib.parse.urlencode(params)}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
+        return json.load(r)
+
+
+_RULES_RE = re.compile(r"in the (?P<league>.+?): (?P<a>.+?) vs\.? (?P<b>.+?) League of Legends match originally "
+                       r"scheduled for (?P<when>[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M) (?P<tz>E[DS]T)")
+
+
+def open_kalshi() -> pd.DataFrame:
+    rows, cursor = [], None
+    while True:
+        p = {"series_ticker": "KXLOLGAME", "status": "open", "limit": 1000}
+        if cursor:
+            p["cursor"] = cursor
+        d = _get("https://api.elections.kalshi.com/trade-api/v2/markets", p)
+        for m in d.get("markets", []):
+            mm = _RULES_RE.search(m.get("rules_primary") or "")
+            start = None
+            if mm:
+                local = datetime.strptime(mm["when"], "%b %d, %Y at %I:%M %p")
+                start = pd.Timestamp(local) + pd.Timedelta(hours=4 if mm["tz"] == "EDT" else 5)
+                start = start.tz_localize("UTC")
+            rows.append({"venue": "kalshi", "market": m["ticker"], "event": m["event_ticker"],
+                         "team": m.get("yes_sub_title"), "league_text": mm["league"] if mm else None,
+                         "start": start, "bid": float(m.get("yes_bid_dollars") or 0),
+                         "ask": float(m.get("yes_ask_dollars") or 0), "best_of": None})
+        cursor = d.get("cursor")
+        if not cursor:
+            break
+    k = pd.DataFrame(rows)
+    if k.empty:
+        return k
+    opp = k.groupby("event")["team"].agg(list).to_dict()
+    k["opponent"] = [next((t for t in opp[e] if t != tm), None) for e, tm in zip(k["event"], k["team"])]
+    return k
+
+
+def open_polymarket() -> pd.DataFrame:
+    rows, offset = [], 0
+    while offset <= 2000:
+        evs = _get("https://gamma-api.polymarket.com/events",
+                   {"tag_id": 65, "closed": "false", "active": "true", "limit": 50, "offset": offset})
+        for e in evs:
+            t = e.get("title") or ""
+            mm = re.match(r"LoL:\s*(.+?)\s+vs\.?\s+(.+?)\s*\(BO(\d)\)(?:\s*-\s*(.+))?$", t, re.I)
+            if not mm:
+                continue
+            for m in e.get("markets", []):
+                if m.get("sportsMarketType") != "moneyline" or m.get("closed"):
+                    continue
+                outs = json.loads(m.get("outcomes") or "[]")
+                px = [float(x) for x in json.loads(m.get("outcomePrices") or "[]")]
+                if len(outs) != 2 or len(px) != 2:
+                    continue
+                start = pd.to_datetime(m.get("gameStartTime") or e.get("startTime"), utc=True, errors="coerce")
+                bid, ask = m.get("bestBid"), m.get("bestAsk")
+                rows.append({"venue": "polymarket", "market": str(m["id"]), "event": e.get("slug"),
+                             "team": outs[0], "opponent": outs[1], "league_text": mm.group(4),
+                             "start": start, "p_mkt": px[0], "bid": float(bid) if bid else np.nan,
+                             "ask": float(ask) if ask else np.nan, "best_of": int(mm.group(3))})
+        if len(evs) < 50:
+            break
+        offset += 50
+    return pd.DataFrame(rows)
+
+
+def team_index(tg: pd.DataFrame, asof: pd.Timestamp, days: int = 180) -> dict:
+    from lolbot.matching import set_token_df
+    r = tg[(tg["date"] >= asof - pd.Timedelta(days=days)) & (tg["date"] < asof)]
+    set_token_df(tg["teamname"].dropna().unique())
+    idx = {}
+    for key, d in r.groupby("team_key"):
+        d = d.sort_values("date")
+        idx[key] = {"names": {norm(n) for n in d["teamname"].dropna()}, "league": d["league"].iloc[-1],
+                    "last": d["date"].iloc[-1]}
+    return idx
+
+
+def map_team(name: str, idx: dict) -> tuple[str | None, float]:
+    n = norm(name)
+    # Highest similarity first; among equal scores, the team that played most recently
+    # (a re-registered team keeps its name under a new OE id).
+    scored = sorted(((max(sim(n, t) for t in v["names"]), v["last"], k) for k, v in idx.items() if v["names"]),
+                    reverse=True)
+    scored = [(s, k) for s, _, k in scored]
+    if not scored or scored[0][0] < 0.72:
+        return None, scored[0][0] if scored else 0.0
+    if len(scored) > 1 and scored[0][0] == scored[1][0]:
+        return scored[0][1], scored[0][0]  # exact tie: most recent team wins
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.08 and scored[0][0] < 1.0:
+        return None, scored[0][0]  # ambiguous
+    return scored[0][1], scored[0][0]
+
+
+def map_pair(team: str, opp: str, idx: dict) -> tuple[str | None, str | None]:
+    """Map both names of a match together: near-best candidates for each name, then the
+    pair that scores highest with a bonus when both teams last played in the same league
+    (separates main teams from their academies, which share most of a name)."""
+    def cands(name):
+        n = norm(name)
+        sc = [(max(sim(n, t) for t in v["names"]), k) for k, v in idx.items() if v["names"]]
+        if not sc:
+            return []
+        best = max(s for s, _ in sc)
+        return [(s, k) for s, k in sc if s >= max(0.72, best - 0.06)]
+    ca, cb = cands(team), cands(opp)
+    best, second = None, None
+    for sa, ka in ca:
+        for sb, kb in cb:
+            if ka == kb:
+                continue
+            same = idx[ka]["league"] == idx[kb]["league"]
+            score = round(sa + sb + (0.12 if same else 0.0), 6)
+            item = (score, min(idx[ka]["last"], idx[kb]["last"]), ka, kb)
+            if best is None or item > best:
+                best, second = item, best
+            elif second is None or item > second:
+                second = item
+    if best is None:
+        return None, None
+    # For betting a wrong team is worse than a skipped match: skip when another pairing
+    # scores almost as well.
+    if second is not None and best[0] - second[0] < 0.05:
+        return None, None
+    return best[2], best[3]
+
+
+def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True) -> pd.DataFrame:
+    from lolbot.backtest import kalshi_fee
+    from lolbot.evaluate import MAJOR_LEAGUES
+    now = pd.Timestamp.now(tz="UTC")
+    sf = PAPER / "strategy.json"
+    if not sf.exists():
+        print("No frozen strategy yet: run `python -m lolbot.live strategy` first.")
+        return pd.DataFrame()
+    strat = json.loads(sf.read_text(encoding="utf-8"))["venues"]
+    games = pd.read_parquet(PROC / "games.parquet")
+    tg = pd.read_parquet(PROC / "team_games.parquet")
+    pg = pd.read_parquet(PROC / "player_games.parquet")
+    stale_d = (now - games["date"].max()).total_seconds() / 86400
+    if stale_d > 2:
+        print(f"WARNING: Oracle's Elixir data ends {games['date'].max():%Y-%m-%d} ({stale_d:.0f} days ago). "
+              f"Refresh it (and rerun lolbot.data / features) before trusting predictions.")
+    mk = []
+    for name, fn in (("kalshi", open_kalshi), ("polymarket", open_polymarket)):
+        try:
+            mk.append(fn())
+        except Exception as e:  # one venue failing must not stop the other
+            print(f"{name}: ERROR {e}")
+    mk = pd.concat([m for m in mk if len(m)], ignore_index=True) if any(len(m) for m in mk) else pd.DataFrame()
+    print(f"open match markets: {len(mk)}")
+    if mk.empty:
+        return mk
+    lead_h = (mk["start"] - now).dt.total_seconds() / 3600
+    mk = mk[(lead_h >= min_lead) & (lead_h <= max_lead)].copy()
+    print(f"starting in {min_lead}-{max_lead}h: {len(mk)}")
+    if mk.empty:
+        return mk
+    idx = team_index(tg, now)
+    pairs = [map_pair(t, o, idx) for t, o in zip(mk["team"], mk["opponent"])]
+    mk["team_key"] = [p[0] for p in pairs]
+    mk["opp_key"] = [p[1] for p in pairs]
+    unm = mk[mk["team_key"].isna() | mk["opp_key"].isna()]
+    if len(unm):
+        print("unmapped (skipped):", sorted(set(unm["team"]) | set(unm["opponent"]))[:20])
+    mk = mk[mk["team_key"].notna() & mk["opp_key"].notna()].copy()
+    if mk.empty:
+        return mk
+    # Best-of: Polymarket titles say; Kalshi falls back to the same pairing on Polymarket, else 3.
+    bo = {frozenset((a, b)): v for a, b, v in zip(mk["team_key"], mk["opp_key"], mk["best_of"]) if pd.notna(v)}
+    mk["best_of"] = [bo.get(frozenset((a, b)), 3) for a, b in zip(mk["team_key"], mk["opp_key"])]
+    mu = (mk.assign(pair=[tuple(sorted((a, b))) for a, b in zip(mk["team_key"], mk["opp_key"])])
+            .sort_values("start").drop_duplicates("pair"))
+    mu = pd.DataFrame({"team_a": [p[0] for p in mu["pair"]], "team_b": [p[1] for p in mu["pair"]],
+                       "start": mu["start"].to_numpy(), "best_of": mu["best_of"].astype(int).to_numpy(),
+                       "league": [idx[p[0]]["league"] for p in mu["pair"]]})
+    feats = features_for(mu, now, games, tg, pg)
+    gf = pd.read_parquet(PROC / "game_features.parquet")
+    pr = predict(feats, final_model(now, gf), *calibrators())
+    pa = {(a, b): p for a, b, p in zip(pr["team_a"], pr["team_b"], pr["p_series_a"])}
+    mk["p_model"] = [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])]
+    mk["league"] = [idx[k]["league"] for k in mk["team_key"]]
+    L = lambda p: np.log(np.clip(p, 1e-3, 1 - 1e-3) / (1 - np.clip(p, 1e-3, 1 - 1e-3)))
+    out = []
+    for r in mk.itertuples(index=False):
+        s = strat.get(r.venue)
+        if s is None:
+            continue
+        mid = (r.bid + r.ask) / 2 if r.venue == "kalshi" else (getattr(r, "p_mkt", np.nan))
+        p_bl = 1 / (1 + np.exp(-(s["w_market"] * L(mid) + s["w_model"] * L(r.p_model))))
+        if r.venue == "kalshi":
+            sides = [(r.team, p_bl, r.ask + float(kalshi_fee(np.array([r.ask]))[0]))]
+        else:
+            ask0 = r.ask if pd.notna(r.ask) else mid + 0.01
+            ask1 = (1 - r.bid) if pd.notna(r.bid) else (1 - mid) + 0.01
+            sides = [(r.team, p_bl, ask0), (r.opponent, 1 - p_bl, ask1)]
+        for team, p, cost in sides:
+            edge = p - cost
+            ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
+            pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98)
+            frac = min(0.05, max(0.0, 0.25 * edge / (1 - cost))) if pick else 0.0
+            out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market, "team": team,
+                        "vs": r.opponent if team == r.team else r.team, "league": r.league,
+                        "start": r.start.isoformat(), "p_model": round(float(r.p_model if team == r.team else 1 - r.p_model), 4),
+                        "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
+                        "cost": round(float(cost), 4), "edge": round(float(edge), 4), "pick": pick,
+                        "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1})
+    res = pd.DataFrame(out)
+    if res.empty:
+        return res
+    show = res.sort_values(["pick", "edge"], ascending=False)
+    print(show[["venue", "team", "vs", "league", "start", "p_model", "market_mid", "p_blend", "cost", "edge", "pick",
+                "stake"]].to_string(index=False))
+    if log:
+        PAPER.mkdir(parents=True, exist_ok=True)
+        with open(PAPER / "considered.jsonl", "a", encoding="utf-8") as f:
+            for rec in res.to_dict("records"):
+                f.write(json.dumps(rec) + "\n")
+        with open(PAPER / "picks.jsonl", "a", encoding="utf-8") as f:
+            for rec in res[res["pick"]].to_dict("records"):
+                f.write(json.dumps(rec) + "\n")
+        print(f"logged {int(res['pick'].sum())} paper picks -> {PAPER / 'picks.jsonl'} (no orders placed)")
+    return res
+
+
+def settle() -> None:
+    """Fill in results for logged paper picks from public market data."""
+    f = PAPER / "picks.jsonl"
+    if not f.exists():
+        print("no paper picks yet")
+        return
+    picks_ = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+    done_f = PAPER / "settled.jsonl"
+    done = {(d["market"], d["team"], d["ts"]) for d in
+            (json.loads(x) for x in done_f.read_text(encoding="utf-8").splitlines() if x.strip())} if done_f.exists() else set()
+    new = []
+    for p in picks_:
+        if (p["market"], p["team"], p["ts"]) in done:
+            continue
+        won = None
+        try:
+            if p["venue"] == "kalshi":
+                m = _get(f"https://api.elections.kalshi.com/trade-api/v2/markets/{p['market']}")["market"]
+                if m.get("result") in ("yes", "no"):
+                    won = 1.0 if m["result"] == "yes" else 0.0
+            else:
+                m = _get(f"https://gamma-api.polymarket.com/markets/{p['market']}")
+                if m.get("closed"):
+                    px = [float(x) for x in json.loads(m.get("outcomePrices") or "[]")]
+                    if px and max(px) > 0.99:
+                        won = 1.0 if px[p["outcome_index"]] > 0.99 else 0.0
+        except Exception as e:
+            print(f"  {p['market']}: {e}")
+        if won is not None:
+            new.append({**p, "won": won, "pnl_per_contract": won - p["cost"]})
+    if new:
+        with open(done_f, "a", encoding="utf-8") as fh:
+            for d in new:
+                fh.write(json.dumps(d) + "\n")
+    allp = [json.loads(x) for x in done_f.read_text(encoding="utf-8").splitlines() if x.strip()] if done_f.exists() else []
+    if allp:
+        d = pd.DataFrame(allp)
+        print(f"settled paper picks: {len(d)}, flat-stake ROI {(d['won'] - d['cost']).sum() / d['cost'].sum():+.1%}, "
+              f"won {d['won'].mean():.0%}; staked P&L {(d['stake'] * (d['won'] / d['cost'] - 1)).sum():+.2f}")
+    print(f"{len(new)} newly settled; {len(picks_) - len(allp)} still open")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["replay"])
+    ap.add_argument("what", choices=["replay", "strategy", "picks", "settle"])
     ap.add_argument("--date", default="2026-08-15")
     ap.add_argument("--days", type=int, default=3)
+    ap.add_argument("--min-lead", type=float, default=4.0, help="hours before start (earliest bet)")
+    ap.add_argument("--max-lead", type=float, default=8.0, help="hours before start (latest bet)")
+    ap.add_argument("--bankroll", type=float, default=100.0, help="for stake suggestions only")
+    ap.add_argument("--no-log", action="store_true")
     a = ap.parse_args(argv)
     if a.what == "replay":
         replay(a.date, a.days)
+    elif a.what == "strategy":
+        write_strategy()
+    elif a.what == "picks":
+        picks(a.min_lead, a.max_lead, a.bankroll, not a.no_log)
+    else:
+        settle()
     return 0
 
 
