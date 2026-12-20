@@ -107,6 +107,16 @@ def player_form(pg: pd.DataFrame) -> pd.DataFrame:
     side = side.rename(columns={"p_p_games": "p_games_mean", "p_p_games_team": "p_games_team_mean"})
     side["p_newcomers"] = p.assign(n=(p["p_games_team"] < 5).astype(int)).groupby(["gameid", "side"])["n"].sum()
 
+    # Position-by-position form (mid vs mid, ...), for the stats that differ most by role.
+    pos = pg[["gameid", "side", "player_key", "position"]].drop_duplicates(["gameid", "side", "player_key"])
+    pr = p.merge(pos, on=["gameid", "side", "player_key"], how="left")
+    pr = pr[pr["position"].isin(["top", "jng", "mid", "bot", "sup"])]
+    role_cols = ["pf_gd15", "pf_csd15", "pf_kda", "pf_dmgshare", "pf_winrate"]
+    wide = pr.pivot_table(index=["gameid", "side"], columns="position", values=role_cols + ["p_games"],
+                          aggfunc="first")
+    wide.columns = [f"p_{pos_}_{c.replace('pf_', '')}" for c, pos_ in wide.columns]
+    side = side.join(wide)
+
     # Roster overlap with the same team's previous game.
     lu = (p.groupby(["gameid", "side"]).agg(team_key=("team_key", "first"), date=("date", "first"),
                                             players=("player_key", frozenset))

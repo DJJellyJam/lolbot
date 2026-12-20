@@ -34,13 +34,22 @@ TRAIN_START = "2021-01-01"
 WF_START = VALID[0]
 INTERNATIONAL = {"WLDs", "MSI", "FST", "EWC", "Asia Master", "AM", "DCup", "KeSPA Cup"}
 
+# `--tune` (36 settings, scored on 2024-2025 only) found a flat landscape: the best 8
+# were within 0.0002 log loss. The tuned set (num_leaves 31, min_data 800, lambda_l2 10)
+# plus per-position player features ("gbm2") tied on 2026 accuracy (series log loss
+# 0.5438 vs 0.5441) and was slightly less profitable in backtests, so these defaults stay.
 PARAMS = dict(objective="binary", learning_rate=0.02, num_leaves=15, min_data_in_leaf=200,
               feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=5.0,
               verbose=-1, seed=7, num_threads=0)
+# Per-position player features (diff_p_<top|jng|mid|bot|sup>_*) exist in game_features but
+# are off by default (no gain, see above).
+USE_ROLE_FEATURES = False
+_ROLES = ("_top_", "_jng_", "_mid_", "_bot_", "_sup_")
 
 
 def feature_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
-    diff = [c for c in df.columns if c.startswith("diff_")]
+    diff = [c for c in df.columns if c.startswith("diff_")
+            and (USE_ROLE_FEATURES or not any(r in c for r in _ROLES))]
     X = df[diff].copy()
     X["playoffs"] = df["playoffs"].astype(float)
     X["game_num"] = df["game"].astype(float)
@@ -112,17 +121,43 @@ def _series_scores(label, sp, hs):
     print(f"{label:22} major {scores(stm['a_win'], stm['p_series_a'])}")
 
 
+def tune(df, X, y) -> pd.DataFrame:
+    """Hyperparameter search scored ONLY on the 2024-2025 validation window."""
+    import itertools
+    tr = (df["date"] >= _ts(TRAIN_START)) & (df["date"] < _ts(VALID[0]))
+    va = (df["date"] >= _ts(VALID[0])) & (df["date"] < _ts(VALID[1]))
+    grid = {"num_leaves": [7, 15, 31], "min_data_in_leaf": [100, 300, 800],
+            "feature_fraction": [0.5, 0.8], "lambda_l2": [1.0, 10.0]}
+    rows = []
+    for vals in itertools.product(*grid.values()):
+        hp = dict(zip(grid, vals))
+        dtr = lgb.Dataset(X[tr], y[tr])
+        m = lgb.train({**_params(X), **hp}, dtr, num_boost_round=5000,
+                      valid_sets=[lgb.Dataset(X[va], y[va], reference=dtr)],
+                      callbacks=[lgb.early_stopping(200, verbose=False)])
+        p = m.predict(X[va], num_iteration=m.best_iteration)
+        rows.append({**hp, "trees": m.best_iteration, **scores(y[va], p)})
+        print(f"  {hp} trees={m.best_iteration} valid logloss={rows[-1]['logloss']}", flush=True)
+    res = pd.DataFrame(rows).sort_values("logloss").reset_index(drop=True)
+    print("\nBest on validation:\n", res.head(8).to_string(index=False))
+    return res
+
+
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--halflife", type=float, default=0.0,
                     help="recency weighting half-life in days (0 = all games weigh the same)")
     ap.add_argument("--name", default="gbm", help="output model name (walk-forward variant)")
+    ap.add_argument("--tune", action="store_true", help="hyperparameter search on validation only")
     a = ap.parse_args(argv)
 
     df = pd.read_parquet(PROC / "game_features.parquet")
     X, diff = feature_frame(df)
     y = df["blue_win"].astype(int)
+    if a.tune:
+        tune(df, X, y).to_csv(PROC / "gbm_tuning.csv", index=False)
+        return 0
     te = df["date"] >= _ts(TEST_START)
     print(f"{X.shape[1]} features, {len(df):,} games, recency half-life {a.halflife or 'off'}")
 
