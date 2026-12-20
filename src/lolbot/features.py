@@ -69,6 +69,55 @@ def team_form(tg: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+P_HALFLIFE = 10  # games, per player
+
+
+def player_form(pg: pd.DataFrame) -> pd.DataFrame:
+    """Per (gameid, side): lineup averages of each player's PRIOR-game form (career,
+    across teams), experience, newcomers, and overlap with the team's last lineup."""
+    p = pg[["gameid", "side", "date", "player_key", "team_key", "result", "kills", "deaths",
+            "assists", "teamkills", "golddiffat15", "xpdiffat15", "csdiffat15", "damageshare",
+            "earnedgoldshare", "vspm", "dpm", "cspm"]].copy()
+    p["kda"] = (p["kills"] + p["assists"]) / (p["deaths"] + 1)
+    p["kp"] = (p["kills"] + p["assists"]) / p["teamkills"].replace(0, np.nan)
+    stats = {"result": "winrate", "kda": "kda", "kp": "kp", "golddiffat15": "gd15",
+             "xpdiffat15": "xpd15", "csdiffat15": "csd15", "damageshare": "dmgshare",
+             "earnedgoldshare": "goldshare", "vspm": "vspm", "dpm": "dpm", "cspm": "cspm"}
+    p = p.rename(columns=stats)
+    cols = list(stats.values())
+    p["winrate"] = p["winrate"].astype(float)
+    p = p.sort_values(["player_key", "date", "gameid"], kind="stable").reset_index(drop=True)
+
+    g = p.groupby("player_key", sort=False)
+    prev = g[cols].shift(1)
+    prev["player_key"] = p["player_key"].values
+    ewm = (prev.groupby("player_key", sort=False)[cols]
+               .ewm(halflife=P_HALFLIFE, ignore_na=True).mean()
+               .reset_index(level=0, drop=True))
+    for c in cols:
+        p[f"pf_{c}"] = ewm[c].values
+    p["p_games"] = g.cumcount().values                                   # career games before
+    p["p_games_team"] = p.groupby(["player_key", "team_key"], sort=False).cumcount().values
+
+    agg = {f"pf_{c}": "mean" for c in cols}
+    agg.update({"p_games": ["mean", "min"], "p_games_team": "mean"})
+    side = p.groupby(["gameid", "side"]).agg(agg)
+    side.columns = ["p_" + "_".join(c).replace("pf_", "").replace("_mean", "") if c[0] != "p_games" or c[1] == "mean"
+                    else "p_games_min" for c in side.columns]
+    side = side.rename(columns={"p_p_games": "p_games_mean", "p_p_games_team": "p_games_team_mean"})
+    side["p_newcomers"] = p.assign(n=(p["p_games_team"] < 5).astype(int)).groupby(["gameid", "side"])["n"].sum()
+
+    # Roster overlap with the same team's previous game.
+    lu = (p.groupby(["gameid", "side"]).agg(team_key=("team_key", "first"), date=("date", "first"),
+                                            players=("player_key", frozenset))
+           .reset_index().sort_values(["team_key", "date", "gameid"], kind="stable"))
+    prev_lu = lu.groupby("team_key", sort=False)["players"].shift(1)
+    lu["p_overlap_prev"] = [len(a & b) if isinstance(b, frozenset) else np.nan
+                            for a, b in zip(lu["players"], prev_lu)]
+    side = side.join(lu.set_index(["gameid", "side"])["p_overlap_prev"])
+    return side.reset_index()
+
+
 def build(hybrid_preds: pd.DataFrame | None = None) -> pd.DataFrame:
     tg = pd.read_parquet(PROC / "team_games.parquet")
     games = pd.read_parquet(PROC / "games.parquet")
@@ -81,13 +130,21 @@ def build(hybrid_preds: pd.DataFrame | None = None) -> pd.DataFrame:
     red = red.rename(columns={c: f"red_{c[2:]}" for c in fcols})
     df = games[["gameid", "date", "league", "playoffs", "game", "series_id", "blue_key",
                 "red_key", "blue_win", "patch"]].merge(blue, on="gameid").merge(red, on="gameid")
-    for c in fcols:
-        n = c[2:]
-        df[f"diff_{n}"] = df[f"blue_{n}"] - df[f"red_{n}"]
+    df = pd.concat([df, pd.DataFrame({f"diff_{c[2:]}": df[f"blue_{c[2:]}"] - df[f"red_{c[2:]}"]
+                                      for c in fcols})], axis=1)
+
+    # Player-level lineup features.
+    pf = player_form(pd.read_parquet(PROC / "player_games.parquet"))
+    pcols = [c for c in pf.columns if c.startswith("p_")]
+    pb = pf[pf["side"] == "Blue"].drop(columns="side").rename(columns={c: f"blue_{c}" for c in pcols})
+    pr = pf[pf["side"] == "Red"].drop(columns="side").rename(columns={c: f"red_{c}" for c in pcols})
+    df = df.merge(pb, on="gameid", how="left").merge(pr, on="gameid", how="left")
+    df = pd.concat([df, pd.DataFrame({f"diff_{c}": df[f"blue_{c}"] - df[f"red_{c}"]
+                                      for c in pcols})], axis=1)
     if hybrid_preds is None:
         hybrid_preds = pd.read_parquet(PROC / "hybrid_game_preds.parquet")
     hp = hybrid_preds[["gameid", "s_blue", "s_red"]]
-    df = df.merge(hp, on="gameid", how="left")
+    df = df.merge(hp, on="gameid", how="left").copy()
     df["diff_rating"] = df["s_blue"] - df["s_red"]
     df = df.sort_values(["date", "gameid"]).reset_index(drop=True)
     df.to_parquet(PROC / "game_features.parquet", index=False)

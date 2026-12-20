@@ -1,9 +1,16 @@
-"""LightGBM game model on roster-aware rating gap + pre-game team form features.
+"""LightGBM game model on roster-aware ratings + team and player form features.
 
-Train: 2021-2023.  Early stopping + series calibration: 2024-2025 (validation).
-Test: 2026+ (scored once). Features are blue-minus-red differences, so the
-side-neutral probability for series pricing is the average of the model with
-the teams in each orientation: 0.5 * (f(x) + 1 - f(-x)).
+Two variants, both scored once on the 2026+ test window:
+
+  static        train 2021-2023, early stopping on 2024-2025 (validation).
+  walk-forward  retrained at the start of every month from 2024 on, using all
+                games before that month (2021+), with the tree count found by the
+                static fit. Each month's predictions use only past data, as they
+                would live. Saved as the "gbm" model the backtest uses.
+
+Features are blue-minus-red differences, so the side-neutral probability for
+series pricing is 0.5 * (f(x) + 1 - f(-x)). Series probabilities are then
+calibrated per best-of on the 2024-2025 validation window.
 
 Usage:
     python -m lolbot.gbm
@@ -24,11 +31,12 @@ from lolbot.ratings import calibrate_series, series_raw
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 TRAIN_START = "2021-01-01"
+WF_START = VALID[0]
 INTERNATIONAL = {"WLDs", "MSI", "FST", "EWC", "Asia Master", "AM", "DCup", "KeSPA Cup"}
 
 PARAMS = dict(objective="binary", learning_rate=0.02, num_leaves=15, min_data_in_leaf=200,
               feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=5.0,
-              verbose=-1, seed=7)
+              verbose=-1, seed=7, num_threads=0)
 
 
 def feature_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
@@ -46,59 +54,108 @@ def swapped(X: pd.DataFrame, diff: list[str]) -> pd.DataFrame:
     return Y
 
 
+def _ts(s: str) -> pd.Timestamp:
+    return pd.Timestamp(s, tz="UTC")
+
+
+def _params(X: pd.DataFrame) -> dict:
+    return {**PARAMS, "monotone_constraints": [1 if c == "diff_rating" else 0 for c in X.columns]}
+
+
+def _predict(model, X, diff, n):
+    p = model.predict(X, num_iteration=n)
+    ps = model.predict(swapped(X, diff), num_iteration=n)
+    return p, 0.5 * (p + 1 - ps)
+
+
+def fit_static(df, X, y, diff):
+    tr = (df["date"] >= _ts(TRAIN_START)) & (df["date"] < _ts(VALID[0]))
+    va = (df["date"] >= _ts(VALID[0])) & (df["date"] < _ts(VALID[1]))
+    dtr = lgb.Dataset(X[tr], y[tr])
+    model = lgb.train(_params(X), dtr, num_boost_round=5000,
+                      valid_sets=[lgb.Dataset(X[va], y[va], reference=dtr)],
+                      callbacks=[lgb.early_stopping(200, verbose=False)])
+    print(f"static: {model.best_iteration} trees on {tr.sum():,} games")
+    p, pn = _predict(model, X, diff, model.best_iteration)
+    return model, p, pn
+
+
+def fit_walk_forward(df, X, y, diff, n_trees):
+    p = np.full(len(df), np.nan)
+    pn = np.full(len(df), np.nan)
+    months = pd.date_range(_ts(WF_START), df["date"].max() + pd.offsets.MonthBegin(1), freq="MS")
+    base = df["date"] >= _ts(TRAIN_START)
+    for m0, m1 in zip(months[:-1], months[1:]):
+        tr = base & (df["date"] < m0)
+        te = (df["date"] >= m0) & (df["date"] < m1)
+        if not te.any():
+            continue
+        model = lgb.train(_params(X), lgb.Dataset(X[tr], y[tr]), num_boost_round=n_trees)
+        p[te.values], pn[te.values] = _predict(model, X[te], diff, n_trees)
+        print(f"  walk-forward {m0:%Y-%m}: trained on {tr.sum():,}, predicted {te.sum():,}", flush=True)
+    return model, p, pn
+
+
+def _series_scores(label, sp, hs):
+    st = _window(sp, "start", TEST_START)
+    stm = st[st["league"].isin(MAJOR_LEAGUES)]
+    print(f"{label:22} all   {scores(st['a_win'], st['p_series_a'])}")
+    print(f"{label:22} major {scores(stm['a_win'], stm['p_series_a'])}")
+
+
 def main() -> int:
     df = pd.read_parquet(PROC / "game_features.parquet")
     X, diff = feature_frame(df)
     y = df["blue_win"].astype(int)
-    tr = (df["date"] >= pd.Timestamp(TRAIN_START, tz="UTC")) & (df["date"] < pd.Timestamp(VALID[0], tz="UTC"))
-    va = (df["date"] >= pd.Timestamp(VALID[0], tz="UTC")) & (df["date"] < pd.Timestamp(VALID[1], tz="UTC"))
-    te = df["date"] >= pd.Timestamp(TEST_START, tz="UTC")
-    mono = [1 if c == "diff_rating" else 0 for c in X.columns]
+    te = df["date"] >= _ts(TEST_START)
+    print(f"{X.shape[1]} features, {len(df):,} games")
 
-    dtr = lgb.Dataset(X[tr], y[tr])
-    dva = lgb.Dataset(X[va], y[va], reference=dtr)
-    model = lgb.train({**PARAMS, "monotone_constraints": mono}, dtr, num_boost_round=5000,
-                      valid_sets=[dva], callbacks=[lgb.early_stopping(200, verbose=False)])
-    print(f"trained {model.best_iteration} trees on {tr.sum():,} games "
-          f"(valid {va.sum():,}, test {te.sum():,})")
+    smodel, ps, pns = fit_static(df, X, y, diff)
+    _, pw, pnw = fit_walk_forward(df, X, y, diff, smodel.best_iteration)
 
-    p_blue = model.predict(X, num_iteration=model.best_iteration)
-    p_swap = model.predict(swapped(X, diff), num_iteration=model.best_iteration)
-    preds = df[["gameid", "date", "league", "series_id", "game", "blue_key", "red_key", "blue_win"]].copy()
-    preds["p_blue"] = p_blue
-    preds["p_blue_neutral"] = 0.5 * (p_blue + 1 - p_swap)
-
+    base = df[["gameid", "date", "league", "series_id", "game", "blue_key", "red_key", "blue_win"]]
     hyb = pd.read_parquet(PROC / "hybrid_game_preds.parquet").set_index("gameid")["p_blue"]
-    t = preds[te]
-    print(f"\n=== TEST {TEST_START}+ : game level ===")
-    print("hybrid ratings ", scores(t["blue_win"], hyb.reindex(t["gameid"]).values))
-    print("gbm            ", scores(t["blue_win"], t["p_blue"]))
+    old = PROC / "gbm_game_preds.parquet"
+    prev = pd.read_parquet(old).set_index("gameid")["p_blue"] if old.exists() else None
+
+    t = base[te]
     m = t["league"].isin(MAJOR_LEAGUES)
-    print("hybrid (major) ", scores(t.loc[m, "blue_win"], hyb.reindex(t.loc[m, "gameid"]).values))
-    print("gbm (major)    ", scores(t.loc[m, "blue_win"], t.loc[m, "p_blue"]))
+    print(f"\n=== TEST {TEST_START}+ : game level ===")
+    print("hybrid ratings        ", scores(t["blue_win"], hyb.reindex(t["gameid"]).values))
+    if prev is not None:
+        print("previous gbm          ", scores(t["blue_win"], prev.reindex(t["gameid"]).values))
+    print("static (new features) ", scores(t["blue_win"], ps[te.values]))
+    print("walk-forward          ", scores(t["blue_win"], pw[te.values]))
+    print("walk-forward (major)  ", scores(t.loc[m, "blue_win"], pw[te.values][m.values]))
 
     series = pd.read_parquet(PROC / "series.parquet")
-    print("\nSeries calibration (fitted on validation):")
-    sp = calibrate_series(series_raw(preds, series))
-    hs = pd.read_parquet(PROC / "hybrid_series_preds.parquet").set_index("series_id")["p_series_a"]
-    st = _window(sp, "start", TEST_START)
+    out = {}
+    for name, p, pn in (("gbmstatic", ps, pns), ("gbm", pw, pnw)):
+        preds = base.copy()
+        preds["p_blue"], preds["p_blue_neutral"] = p, pn
+        print(f"\n{name} series calibration (fitted on validation):")
+        sp = calibrate_series(series_raw(preds, series))
+        out[name] = (preds, sp)
+
     print(f"\n=== TEST {TEST_START}+ : series level ===")
-    print("hybrid all     ", scores(st["a_win"], hs.reindex(st["series_id"]).values))
-    print("gbm all        ", scores(st["a_win"], st["p_series_a"]))
-    stm = st[st["league"].isin(MAJOR_LEAGUES)]
-    print("hybrid major   ", scores(stm["a_win"], hs.reindex(stm["series_id"]).values))
-    print("gbm major      ", scores(stm["a_win"], stm["p_series_a"]))
-    print("\nCalibration (test, game level):")
-    print(calibration_table(t["blue_win"], t["p_blue"]).to_string())
+    hs = pd.read_parquet(PROC / "hybrid_series_preds.parquet")
+    _series_scores("hybrid", hs, None)
+    if (PROC / "gbm_series_preds.parquet").exists():
+        _series_scores("previous gbm", pd.read_parquet(PROC / "gbm_series_preds.parquet"), None)
+    for name in out:
+        _series_scores(name, out[name][1], None)
 
-    imp = pd.Series(model.feature_importance("gain"), index=X.columns).sort_values(ascending=False)
-    print("\nTop features by gain:")
-    print((imp / imp.sum()).head(12).round(3).to_string())
+    print("\nCalibration (test, game level, walk-forward):")
+    print(calibration_table(t["blue_win"], pw[te.values]).to_string())
+    imp = pd.Series(smodel.feature_importance("gain"), index=X.columns).sort_values(ascending=False)
+    print("\nTop features by gain (static):")
+    print((imp / imp.sum()).head(15).round(3).to_string())
 
-    preds.to_parquet(PROC / "gbm_game_preds.parquet", index=False)
-    sp.to_parquet(PROC / "gbm_series_preds.parquet", index=False)
-    model.save_model(str(PROC / "gbm_model.txt"), num_iteration=model.best_iteration)
-    print(f"\nSaved predictions and model to {PROC}")
+    for name, (preds, sp) in out.items():
+        preds.to_parquet(PROC / f"{name}_game_preds.parquet", index=False)
+        sp.to_parquet(PROC / f"{name}_series_preds.parquet", index=False)
+    smodel.save_model(str(PROC / "gbm_model.txt"), num_iteration=smodel.best_iteration)
+    print(f"\nSaved predictions to {PROC}")
     return 0
 
 

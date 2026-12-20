@@ -209,6 +209,78 @@ def walk_forward_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
                   f"avg price {x2['cost'].mean():.3f}")
 
 
+def _fit_blend(hist: pd.DataFrame) -> LogisticRegression:
+    one = hist.sort_values("x_is_a", ascending=False).drop_duplicates("series_id")
+    X = np.c_[_logit(one["p_mkt"]), _logit(one["p_model"])]
+    return LogisticRegression(alpha=1e-6, fit_intercept=False).fit(X, one["won"])
+
+
+def _blend(lr, d: pd.DataFrame) -> np.ndarray:
+    return lr.predict_proba(np.c_[_logit(d["p_mkt"]), _logit(d["p_model"])])[:, 1]
+
+
+def rolling_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
+                   min_months: int = 3, min_bets: int = 40, kelly_frac: float = 0.25,
+                   kelly_cap: float = 0.05) -> pd.DataFrame:
+    """Monthly walk-forward: each month's blend, threshold and league filter are chosen
+    from earlier months only; bets are placed only in that month."""
+    print("\n=== Rolling monthly walk-forward (all choices from earlier months only) ===")
+    all_bets = []
+    for venue, g in rows.groupby("venue"):
+        g = g.copy()
+        g["month"] = g["start"].dt.strftime("%Y-%m")
+        months = sorted(g["month"].unique())
+        for i, mo in enumerate(months):
+            if i < min_months:
+                continue
+            hist, cur = g[g["month"] < mo], g[g["month"] == mo].copy()
+            if hist["series_id"].nunique() < 150 or cur.empty:
+                continue
+            lr = _fit_blend(hist)
+            hist = hist.assign(p_blend=_blend(lr, hist))
+            cur["p_blend"] = _blend(lr, cur)
+            hb = make_bets(hist, poly_spread, poly_fee, "p_blend")
+            hb["minor"] = ~hb["league"].isin(MAJOR_LEAGUES)
+            best = None
+            for scope in ("all", "minor"):
+                pool = hb if scope == "all" else hb[hb["minor"]]
+                for th in THRESHOLDS:
+                    x = _select(pool, th)
+                    if len(x) >= min_bets and (best is None or _roi(x) > best[2]):
+                        best = (scope, th, _roi(x))
+            if best is None:
+                continue
+            scope, th, _ = best
+            cb = make_bets(cur, poly_spread, poly_fee, "p_blend")
+            if scope == "minor":
+                cb = cb[~cb["league"].isin(MAJOR_LEAGUES)]
+            x = _select(cb, th).assign(month=mo, scope=scope, threshold=th)
+            all_bets.append(x)
+    if not all_bets:
+        print("not enough history")
+        return pd.DataFrame()
+    b = pd.concat(all_bets, ignore_index=True).sort_values("start")
+    for venue, x in b.groupby("venue"):
+        lo, hi = _roi_ci(x)
+        print(f"\n{venue}: {len(x)} bets over {x['month'].nunique()} months, flat-stake ROI "
+              f"{_roi(x):+.1%} [90% CI {lo:+.1%} .. {hi:+.1%}], win {x['won'].mean():.1%}, "
+              f"avg price {x['cost'].mean():.3f}")
+        per = x.groupby("month").apply(lambda d: pd.Series({
+            "bets": len(d), "roi": _roi(d), "scope": d["scope"].iloc[0],
+            "threshold": d["threshold"].iloc[0]}), include_groups=False)
+        print(per.assign(roi=lambda d: (d["roi"] * 100).round(1)).to_string())
+        # Bankroll with fractional Kelly: f* = (p - c) / (1 - c) for a $1 binary contract.
+        bank, peak, mdd = 1.0, 1.0, 0.0
+        for r in x.itertuples(index=False):
+            f = min(kelly_cap, max(0.0, kelly_frac * (r.p - r.cost) / (1 - r.cost)))
+            stake = bank * f
+            bank += stake * ((1.0 / r.cost) - 1) if r.won else -stake
+            peak, mdd = max(peak, bank), max(mdd, 1 - bank / peak)
+        print(f"  {kelly_frac:.2f}-Kelly (cap {kelly_cap:.0%}/bet): bankroll x{bank:.2f}, "
+              f"max drawdown {mdd:.0%}")
+    return b
+
+
 def betting_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float) -> None:
     print("\n=== Flat-stake betting simulation (1 contract = $1 payout per bet) ===")
     print("Kalshi: buy at ask + fee. Polymarket: buy at price + "
@@ -251,6 +323,9 @@ def main(argv=None) -> int:
     if not a.summary:
         betting_report(rows, a.poly_spread, a.poly_fee)
     walk_forward_report(rows, a.poly_spread, a.poly_fee)
+    bets = rolling_report(rows, a.poly_spread, a.poly_fee)
+    if not bets.empty:
+        bets.to_parquet(PROC / f"rolling_bets_{a.model}.parquet", index=False)
     rows.to_parquet(PROC / f"backtest_rows_{a.model}.parquet", index=False)
     return 0
 

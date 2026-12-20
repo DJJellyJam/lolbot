@@ -148,12 +148,13 @@ def calibrate_series(s: pd.DataFrame) -> pd.DataFrame:
     s = s.copy()
     s["p_series_a"] = s["p_series_raw"]
     fit = _window(s, "start", *VALID)
+    fit = fit[fit["p_series_raw"].notna()]  # walk-forward models have no early predictions
     for bo in (1, 3, 5):
         tr = fit[fit["best_of"] == bo]
         if len(tr) < 200:
             continue
         lr = LogisticRegression(alpha=1e-6).fit(_logit(tr["p_series_raw"]).reshape(-1, 1), tr["a_win"])
-        m = s["best_of"] == bo
+        m = (s["best_of"] == bo) & s["p_series_raw"].notna()
         s.loc[m, "p_series_a"] = lr.predict_proba(_logit(s.loc[m, "p_series_raw"]).reshape(-1, 1))[:, 1]
         print(f"  Bo{bo} calibration: slope {lr.coef_[0][0]:.3f} intercept {lr.intercept_[0]:.3f} (n={len(tr)})")
     return s
