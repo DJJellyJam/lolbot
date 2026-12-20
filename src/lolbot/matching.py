@@ -46,6 +46,27 @@ def norm(name: str | None) -> str:
     return " ".join(toks) if toks else s.strip()
 
 
+# Words that say which squad of an org it is; sharing only these proves nothing.
+GENERIC = {"academy", "challengers", "youth", "rising", "prime", "blue", "red", "black",
+           "white", "fenix", "talents", "next", "nxt", "2", "ii"}
+# Document frequency of each word across OE team names; set by set_token_df().
+_TOKEN_DF: dict[str, int] = {}
+RARE_DF = 4          # a word used by <= this many OE team names is "distinctive"
+RARE_SCORE = 0.85
+
+
+def set_token_df(names) -> None:
+    """Count, for each word, how many distinct OE team names contain it."""
+    _TOKEN_DF.clear()
+    for n in {norm(x) for x in names}:
+        for t in set(n.split()):
+            _TOKEN_DF[t] = _TOKEN_DF.get(t, 0) + 1
+
+
+def _initials(s: str) -> str:
+    return "".join(t[0] for t in s.split() if t)
+
+
 def sim(a: str, b: str) -> float:
     if not a or not b:
         return 0.0
@@ -56,7 +77,20 @@ def sim(a: str, b: str) -> float:
     jac = len(ta & tb) / len(ta | tb)
     contain = 0.9 if (len(a) >= 3 and len(b) >= 3 and (a in b or b in a)) else 0.0
     nospace = 0.95 if a.replace(" ", "") == b.replace(" ", "") else 0.0
-    return max(ra, jac, contain, nospace)
+    # Sponsor renames keep a distinctive word: "oksavingsbank brion" ~ "hanjin brion".
+    rare = 0.0
+    if _TOKEN_DF:
+        shared = [t for t in ta & tb if t not in GENERIC and len(t) >= 2
+                  and 0 < _TOKEN_DF.get(t, 0) <= RARE_DF]
+        # Squad words should agree ("x academy" vs plain "x"); when they don't, keep a
+        # weaker score so the opponent's name and the time window must settle it
+        # (e.g. market "Los Heretics" = OE "Team Heretics Academy").
+        if shared:
+            rare = RARE_SCORE if (ta & GENERIC) == (tb & GENERIC) else 0.7
+    # Abbreviations: "omg" ~ "oh my god".
+    abbr = 0.9 if (len(a) >= 2 and " " not in a and len(tb) >= 2 and a == _initials(b)) or \
+                  (len(b) >= 2 and " " not in b and len(ta) >= 2 and b == _initials(a)) else 0.0
+    return max(ra, jac, contain, nospace, rare, abbr)
 
 
 def _series_index(series: pd.DataFrame) -> pd.DataFrame:
@@ -116,6 +150,8 @@ def kalshi_events(k: pd.DataFrame) -> pd.DataFrame:
 
 
 def poly_rows(p: pd.DataFrame) -> pd.DataFrame:
+    # Yes/No outcome markets are not team-vs-team match winners.
+    p = p[~p["team_0"].str.strip().str.lower().isin(["yes", "no"])]
     return pd.DataFrame({
         "venue": "polymarket", "market": p["market_id"].astype(str), "event": p["event_slug"],
         "team": p["team_0"].str.strip(), "opponent": p["team_1"].str.strip(),
@@ -127,6 +163,7 @@ def poly_rows(p: pd.DataFrame) -> pd.DataFrame:
 
 def main() -> int:
     series = pd.read_parquet(PROC / "series.parquet")
+    set_token_df(pd.concat([series["team_a_name"], series["team_b_name"]]).dropna().unique())
     s = _series_index(series)
     starts = s["start"].values.astype("datetime64[us]")
     frames = []
