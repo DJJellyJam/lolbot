@@ -91,6 +91,9 @@ def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: floa
     if len(p) and (MK / "poly_prices.parquet").exists():
         pr = pd.read_parquet(MK / "poly_prices.parquet").rename(columns={"market_id": "market"})
         pr["market"] = pr["market"].astype(str)
+        # A Polymarket point is a bucket of resolution_s seconds; its price may reflect
+        # trading up to the bucket's END. Use the end time so no bucket overlaps the match.
+        pr["ts"] = pr["ts"] + pd.to_timedelta(pr["resolution_s"].fillna(0), unit="s")
         pp = last_before(pr[["market", "ts", "price_0"]].dropna(), "market", p, stale)
         pp["p_mkt"] = pp["price_0"]
         pp["bid"], pp["ask"], pp["spread"] = np.nan, np.nan, np.nan
@@ -235,16 +238,18 @@ def main(argv=None) -> int:
     ap.add_argument("--max-stale", type=float, default=6.0, help="max age of the price, hours")
     ap.add_argument("--poly-spread", type=float, default=0.01)
     ap.add_argument("--poly-fee", type=float, default=0.0)
+    ap.add_argument("--summary", action="store_true", help="skip the in-sample threshold table")
     a = ap.parse_args(argv)
 
     rows = build_rows(load_model(a.model), a.start, a.lead, a.max_stale)
     if rows.empty:
         print("No priced, matched markets yet (run lolbot.market_history and lolbot.matching).")
         return 1
-    print(f"model={a.model}  window {a.start}+  priced market rows: {len(rows)} "
+    print(f"model={a.model}  window {a.start}+  lead {a.lead}h  priced market rows: {len(rows)} "
           f"({rows.groupby('venue').size().to_dict()})")
     accuracy_report(rows)
-    betting_report(rows, a.poly_spread, a.poly_fee)
+    if not a.summary:
+        betting_report(rows, a.poly_spread, a.poly_fee)
     walk_forward_report(rows, a.poly_spread, a.poly_fee)
     rows.to_parquet(PROC / f"backtest_rows_{a.model}.parquet", index=False)
     return 0
