@@ -169,6 +169,9 @@ def main(argv=None) -> int:
                          "'last' = each team's previous lineup, 'roster' = that plus Leaguepedia roster "
                          "moves; saved as <name>last / <name>roster. Repeatable.")
     ap.add_argument("--lastlineup", action="store_true", help="same as --alt last")
+    ap.add_argument("--train-on", choices=["actual", "last", "roster"], default="actual",
+                    help="features the model is TRAINED on for series first games: actual lineups "
+                         "(default) or an assumed lineup, matching what a live bettor knows")
     a = ap.parse_args(argv)
     if a.lastlineup and "last" not in a.alt:
         a.alt.append("last")
@@ -191,6 +194,9 @@ def main(argv=None) -> int:
         X_alt.iloc[pos] = Xa[X.columns].to_numpy()
         alts[kind] = X_alt
         print(f"{kind}-lineup features for {len(pos):,} series first games")
+    if a.train_on != "actual":
+        X = alts[a.train_on]  # train and predict on what a live bettor knows
+        print(f"training on {a.train_on}-lineup features for series first games")
     smodel, ps, pns = fit_static(df, X, y, diff, a.halflife)
     wmodel, pw, pnw = fit_walk_forward(df, X, y, diff, smodel.best_iteration, a.halflife, alts or None)
 
