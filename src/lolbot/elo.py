@@ -118,12 +118,15 @@ def _window(df: pd.DataFrame, col: str, start: str, end: str | None = None) -> p
 
 
 def tune(games: pd.DataFrame) -> tuple[EloParams, pd.DataFrame]:
+    # First pass (k 20-44, regress 0.1-0.4, new_k_mult 1-2) put the optimum at the
+    # top edge of regress and new_k_mult, so this grid extends past it.
     grid = {
-        "k": [20, 28, 36, 44],
-        "blue_adv": [15, 25, 35],
-        "season_regress": [0.1, 0.25, 0.4],
-        "new_team_offset": [25, 75, 125],
-        "new_k_mult": [1.0, 1.5, 2.0],
+        "k": [32, 40, 48],
+        "blue_adv": [20, 30],
+        "season_regress": [0.4, 0.55, 0.7],
+        "new_team_offset": [50, 100],
+        "new_k_mult": [2.0, 3.0],
+        "new_games": [10, 20],
     }
     rows = []
     for vals in itertools.product(*grid.values()):
