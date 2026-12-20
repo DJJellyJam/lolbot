@@ -100,7 +100,7 @@ def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: floa
     stale = pd.Timedelta(hours=max_stale_h)
     out = []
 
-    k = mt[mt["venue"] == "kalshi"]
+    k = mt[mt["venue"] == "kalshi"]  # series winner markets only (maps are "kalshi_map")
     if len(k) and (MK / "kalshi_candles.parquet").exists():
         c = pd.read_parquet(MK / "kalshi_candles.parquet").rename(columns={"ticker": "market"})
         c = c[c["bid"].notna() & c["ask"].notna() & (c["ask"] > 0) & (c["bid"] < 1)]
@@ -126,6 +126,55 @@ def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: floa
     rows = pd.concat(out, ignore_index=True)
     rows = rows[(rows["p_mkt"] > 0.01) & (rows["p_mkt"] < 0.99)]
     return rows
+
+
+def build_map_rows(game_model: str, start: str, lead_h: float, max_stale_h: float) -> pd.DataFrame:
+    """Kalshi per-map markets priced against the game-level model.
+
+    Each row is one team's YES market for game N of a series. The price cutoff is
+    the OE start of game N minus `lead_h`. For game N >= 2 the price must also be
+    stamped AFTER game N-1 ended: the model already knows game N-1's result, so an
+    older price would let it see the future relative to the market.
+    """
+    mt = pd.read_parquet(MK / "matched.parquet")
+    mt = mt[(mt["venue"] == "kalshi_map") & mt["series_id"].notna()
+            & ~mt["ambiguous"].fillna(True).astype(bool)]
+    gp = pd.read_parquet(PROC / f"{game_model}_game_preds.parquet")
+    games = pd.read_parquet(PROC / "games.parquet", columns=["gameid", "series_id", "game", "date",
+                                                             "gamelength", "league"])
+    games = games.sort_values(["series_id", "game"])
+    games["prev_end"] = (games.groupby("series_id")["date"].shift(1)
+                         + pd.to_timedelta(games.groupby("series_id")["gamelength"].shift(1), unit="s"))
+    gp = gp.merge(games[["gameid", "prev_end"]], on="gameid")
+    mt = mt.merge(gp[["series_id", "game", "gameid", "date", "blue_key", "blue_win", "p_blue", "prev_end"]]
+                  .rename(columns={"game": "game_num"}), on=["series_id", "game_num"], how="inner")
+    mt = mt[mt["date"] >= pd.Timestamp(start, tz="UTC")]
+    is_blue = mt["oe_team_key"] == mt["blue_key"]
+    mt["p_model"] = np.where(is_blue, mt["p_blue"], 1 - mt["p_blue"])
+    mt["won"] = np.where(is_blue, mt["blue_win"], 1 - mt["blue_win"]).astype(float)
+    mt["start"] = mt["date"]
+    mt["league"] = mt["oe_league"]
+    mt["x_is_a"] = is_blue            # one row per game for scoring: the blue team's market
+    mt["cutoff"] = mt["date"] - pd.Timedelta(hours=lead_h)
+    if lead_h > 0:  # same guard as series markets: no games by either team in between
+        last = mt["series_id"].map(_last_game_before_series())
+        mt = mt[~(last >= mt["cutoff"]).fillna(False)]
+    c = pd.read_parquet(MK / "kalshi_candles.parquet").rename(columns={"ticker": "market"})
+    c = c[c["bid"].notna() & c["ask"].notna() & (c["ask"] > 0) & (c["bid"] < 1)]
+    kp = last_before(c[["market", "ts", "bid", "ask"]], "market", mt, pd.Timedelta(hours=max_stale_h))
+    ok = kp["prev_end"].isna() | (kp["ts"] - pd.Timedelta(hours=1) >= kp["prev_end"])  # candle START after prev game
+    dropped = (~ok).sum()
+    kp = kp[ok].copy()
+    kp["p_mkt"] = (kp["bid"] + kp["ask"]) / 2
+    kp["buy_cost"] = kp["ask"] + kalshi_fee(kp["ask"].values)
+    kp["spread"] = kp["ask"] - kp["bid"]
+    # Selection/dedup is per bet unit: here that is one game, not one series.
+    kp["series_id"] = kp["gameid"]
+    kp["venue"] = "kalshi_map"
+    kp = kp[(kp["p_mkt"] > 0.01) & (kp["p_mkt"] < 0.99)]
+    print(f"map rows: {len(kp)} priced ({kp['game_num'].value_counts().sort_index().to_dict()} by game); "
+          f"{dropped} dropped because the last price predates the previous game's end")
+    return kp
 
 
 def accuracy_report(rows: pd.DataFrame) -> None:
@@ -159,7 +208,7 @@ def make_bets(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
     bets = []
     for r in rows.itertuples(index=False):
         p = getattr(r, prob_col)
-        if r.venue == "kalshi":
+        if r.venue in ("kalshi", "kalshi_map"):
             # Each Kalshi market is one team's YES; its sibling covers the other team.
             bets.append((r.venue, r.series_id, r.start, r.league, p, r.buy_cost, r.won))
         else:
@@ -334,9 +383,14 @@ def main(argv=None) -> int:
     ap.add_argument("--poly-spread", type=float, default=0.01)
     ap.add_argument("--poly-fee", type=float, default=0.0)
     ap.add_argument("--summary", action="store_true", help="skip the in-sample threshold table")
+    ap.add_argument("--maps", action="store_true",
+                    help="backtest Kalshi per-map markets against the game-level model instead")
     a = ap.parse_args(argv)
 
-    rows = build_rows(load_model(a.model), a.start, a.lead, a.max_stale)
+    if a.maps:
+        rows = build_map_rows(a.model, a.start, a.lead, a.max_stale)
+    else:
+        rows = build_rows(load_model(a.model), a.start, a.lead, a.max_stale)
     if rows.empty:
         print("No priced, matched markets yet (run lolbot.market_history and lolbot.matching).")
         return 1

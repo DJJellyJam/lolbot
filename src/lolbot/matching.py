@@ -141,9 +141,14 @@ def kalshi_events(k: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for ev, g in k.groupby("event"):
         teams = g["team"].tolist()
+        series = g["series"].iloc[0] if "series" in g else "KXLOLGAME"
+        # Per-map markets (KXLOLMAP-<match>-<game number>) are a separate venue.
+        venue = "kalshi_map" if series == "KXLOLMAP" else "kalshi"
+        gm = re.search(r"-(\d+)$", ev) if venue == "kalshi_map" else None
         for r in g.itertuples(index=False):
             others = [t for t in teams if t != r.team]
-            rows.append({"venue": "kalshi", "market": r.ticker, "event": ev, "team": r.team,
+            rows.append({"venue": venue, "game_num": int(gm.group(1)) if gm else np.nan,
+                         "market": r.ticker, "event": ev, "team": r.team,
                          "opponent": others[0] if others else None,
                          "time": r.occurrence, "result": r.result, "volume": r.volume})
     return pd.DataFrame(rows)
