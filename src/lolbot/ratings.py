@@ -160,12 +160,15 @@ def calibrate_series(s: pd.DataFrame) -> pd.DataFrame:
 
 
 def tune(games: pd.DataFrame) -> tuple[HybridParams, pd.DataFrame]:
+    # First pass (w 0.4-0.8, k 20-35, regress 0.4-0.6, offset 50-125) landed on the
+    # top edge of w, k and offset and the bottom edge of regress; this grid goes past them.
     grid = {
-        "w": [0.4, 0.6, 0.8],
-        "k_player": [20, 35],
-        "k_team": [20, 35],
-        "season_regress": [0.4, 0.6],
-        "new_player_offset": [50, 125],
+        "w": [0.8, 0.9, 1.0],
+        "k_player": [35, 50],
+        "k_team": [35, 50],
+        "blue_adv": [15, 30],
+        "season_regress": [0.3, 0.4],
+        "new_player_offset": [125, 200],
     }
     rows = []
     for vals in itertools.product(*grid.values()):
