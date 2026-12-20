@@ -82,6 +82,17 @@ class _Pool:
             self.year[e] = year
         return self.r[e]
 
+    def peek(self, e, league, now, year):
+        """What get() would return, without changing any state."""
+        if e not in self.r:
+            lm = self.league_mean(league, now)
+            return (lm - self.offset) if lm is not None else self.unknown
+        if self.year[e] != year:
+            lm = self.league_mean(league, now)
+            if lm is not None:
+                return lm + (self.r[e] - lm) * (1 - self.regress)
+        return self.r[e]
+
     def update(self, e, delta, league, now, k_mult_new, new_games):
         mult = k_mult_new if self.n[e] < new_games else 1.0
         self.r[e] += delta * mult
@@ -89,29 +100,46 @@ class _Pool:
         self.seen.setdefault(league, {})[e] = now
 
 
-def run_hybrid(games: pd.DataFrame, prm: HybridParams) -> pd.DataFrame:
+def run_hybrid(games: pd.DataFrame, prm: HybridParams,
+               alt_lineups: dict | None = None) -> pd.DataFrame:
+    """Pre-game strengths for every game. Games without a result (blue_win NaN, e.g.
+    upcoming matches) get strengths but update nothing. `alt_lineups` maps gameid ->
+    (blue players, red players) to ALSO score an assumed lineup (e.g. the team's last
+    known lineup) as s_blue_alt / s_red_alt, with the same pre-game ratings."""
     g = games.sort_values(["date", "gameid"], kind="stable")
     players = _Pool(prm.new_player_offset, prm.unknown_league, prm.season_regress)
     teams = _Pool(prm.new_team_offset, prm.unknown_league, prm.season_regress)
     cols = {s: [f"{s}_{p}" for p in POS] for s in ("blue", "red")}
     lineups = {s: g[cols[s]].to_numpy() for s in cols}
     out_sb, out_sr = np.empty(len(g)), np.empty(len(g))
+    alt_sb, alt_sr = np.full(len(g), np.nan), np.full(len(g), np.nan)
+    alt_lineups = alt_lineups or {}
+
+    def side_strength(tr, ps, lg, now, yr, read_only=False):
+        if ps:
+            look = players.peek if read_only else players.get
+            pr = [look(p, lg, now, yr) for p in ps]
+            return prm.w * (sum(pr) / len(pr)) + (1 - prm.w) * tr
+        return tr
 
     for i, row in enumerate(g.itertuples(index=False)):
         now, lg = row.date, row.league
         yr = now.year
-        strength, members = {}, {}
+        strength, members, team_r = {}, {}, {}
         for side, tkey in (("blue", row.blue_key), ("red", row.red_key)):
             tr = teams.get(tkey, lg, now, yr)
+            team_r[side] = tr
             ps = [p for p in lineups[side][i] if isinstance(p, str)]
-            if ps:
-                pr = [players.get(p, lg, now, yr) for p in ps]
-                strength[side] = prm.w * (sum(pr) / len(pr)) + (1 - prm.w) * tr
-            else:
-                strength[side] = tr
+            strength[side] = side_strength(tr, ps, lg, now, yr)
             members[side] = (tkey, ps)
         p = _expect(strength["blue"] - strength["red"] + prm.blue_adv)
         out_sb[i], out_sr[i] = strength["blue"], strength["red"]
+        alt = alt_lineups.get(row.gameid)
+        if alt is not None:
+            alt_sb[i] = side_strength(team_r["blue"], [x for x in alt[0] if isinstance(x, str)], lg, now, yr, True)
+            alt_sr[i] = side_strength(team_r["red"], [x for x in alt[1] if isinstance(x, str)], lg, now, yr, True)
+        if pd.isna(row.blue_win):
+            continue  # upcoming / unplayed game: no rating update
         err = float(row.blue_win) - p
         for side, sign in (("blue", 1.0), ("red", -1.0)):
             tkey, ps = members[side]
@@ -121,6 +149,8 @@ def run_hybrid(games: pd.DataFrame, prm: HybridParams) -> pd.DataFrame:
 
     res = g[["gameid", "date", "league", "series_id", "game", "blue_key", "red_key", "blue_win"]].copy()
     res["s_blue"], res["s_red"] = out_sb, out_sr
+    if alt_lineups:
+        res["s_blue_alt"], res["s_red_alt"] = alt_sb, alt_sr
     res["p_blue"] = _expect(out_sb - out_sr + prm.blue_adv)
     res["p_blue_neutral"] = _expect(out_sb - out_sr)
     return res

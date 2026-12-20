@@ -102,9 +102,15 @@ def fit_static(df, X, y, diff, halflife_days=0.0):
     return model, p, pn
 
 
-def fit_walk_forward(df, X, y, diff, n_trees, halflife_days=0.0):
+def fit_walk_forward(df, X, y, diff, n_trees, halflife_days=0.0, X_alt=None):
+    """Monthly retraining. X_alt: optional {name: frame with the same rows/columns as X}
+    (e.g. last-known-lineup features); the same monthly models also predict each, returned
+    as model.alt_p[name] / model.alt_pn[name]."""
     p = np.full(len(df), np.nan)
     pn = np.full(len(df), np.nan)
+    alts = X_alt or {}
+    pa = {k: np.full(len(df), np.nan) for k in alts}
+    pan = {k: np.full(len(df), np.nan) for k in alts}
     months = pd.date_range(_ts(WF_START), df["date"].max() + pd.offsets.MonthBegin(1), freq="MS")
     base = df["date"] >= _ts(TRAIN_START)
     for m0, m1 in zip(months[:-1], months[1:]):
@@ -115,7 +121,10 @@ def fit_walk_forward(df, X, y, diff, n_trees, halflife_days=0.0):
         w = _weights(df.loc[tr, "date"], m0, halflife_days)
         model = lgb.train(_params(X), lgb.Dataset(X[tr], y[tr], weight=w), num_boost_round=n_trees)
         p[te.values], pn[te.values] = _predict(model, X[te], diff, n_trees)
+        for k, Xk in alts.items():
+            pa[k][te.values], pan[k][te.values] = _predict(model, Xk[te], diff, n_trees)
         print(f"  walk-forward {m0:%Y-%m}: trained on {tr.sum():,}, predicted {te.sum():,}", flush=True)
+    model.alt_p, model.alt_pn = pa, pan
     return model, p, pn
 
 
@@ -155,7 +164,14 @@ def main(argv=None) -> int:
                     help="recency weighting half-life in days (0 = all games weigh the same)")
     ap.add_argument("--name", default="gbm", help="output model name (walk-forward variant)")
     ap.add_argument("--tune", action="store_true", help="hyperparameter search on validation only")
+    ap.add_argument("--alt", action="append", choices=["last", "roster"], default=[],
+                    help="also predict each series' first game from an assumed lineup (lolbot.lineups): "
+                         "'last' = each team's previous lineup, 'roster' = that plus Leaguepedia roster "
+                         "moves; saved as <name>last / <name>roster. Repeatable.")
+    ap.add_argument("--lastlineup", action="store_true", help="same as --alt last")
     a = ap.parse_args(argv)
+    if a.lastlineup and "last" not in a.alt:
+        a.alt.append("last")
 
     df = pd.read_parquet(PROC / "game_features.parquet")
     X, diff = feature_frame(df)
@@ -166,8 +182,17 @@ def main(argv=None) -> int:
     te = df["date"] >= _ts(TEST_START)
     print(f"{X.shape[1]} features, {len(df):,} games, recency half-life {a.halflife or 'off'}")
 
+    alts = {}
+    for kind in a.alt:
+        alt = pd.read_parquet(PROC / f"game_features_{kind}lineup.parquet")
+        Xa, _ = feature_frame(alt)
+        pos = pd.Series(np.arange(len(df)), index=df["gameid"]).loc[alt["gameid"]].to_numpy()
+        X_alt = X.copy()
+        X_alt.iloc[pos] = Xa[X.columns].to_numpy()
+        alts[kind] = X_alt
+        print(f"{kind}-lineup features for {len(pos):,} series first games")
     smodel, ps, pns = fit_static(df, X, y, diff, a.halflife)
-    _, pw, pnw = fit_walk_forward(df, X, y, diff, smodel.best_iteration, a.halflife)
+    wmodel, pw, pnw = fit_walk_forward(df, X, y, diff, smodel.best_iteration, a.halflife, alts or None)
 
     base = df[["gameid", "date", "league", "series_id", "game", "blue_key", "red_key", "blue_win"]]
     hyb = pd.read_parquet(PROC / "hybrid_game_preds.parquet").set_index("gameid")["p_blue"]
@@ -186,7 +211,10 @@ def main(argv=None) -> int:
 
     series = pd.read_parquet(PROC / "series.parquet")
     out = {}
-    for name, p, pn in ((f"{a.name}static", ps, pns), (a.name, pw, pnw)):
+    variants = [(f"{a.name}static", ps, pns), (a.name, pw, pnw)]
+    for k in alts:
+        variants.append((f"{a.name}{k}", wmodel.alt_p[k], wmodel.alt_pn[k]))
+    for name, p, pn in variants:
         preds = base.copy()
         preds["p_blue"], preds["p_blue_neutral"] = p, pn
         print(f"\n{name} series calibration (fitted on validation):")

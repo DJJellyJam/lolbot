@@ -278,6 +278,8 @@ def poly_backfill(limit: int | None, types: list[str] | None = None) -> None:
             continue
         created = _ts(m.get("created")) or (gs - 72 * 3600)
         start, end = max(created, gs - 72 * 3600), gs + 4 * 3600
+        if start >= end:  # listed after its scheduled start (e.g. a later game's market)
+            start = end - 24 * 3600
         # Older markets only keep coarse history: fall back to the API's own resolution.
         for bucket in buckets:
             points, cursor, seen = [], None, set()
@@ -287,7 +289,11 @@ def poly_backfill(limit: int | None, types: list[str] | None = None) -> None:
                     p["bucket_seconds"] = bucket
                 if cursor:
                     p["cursor"] = cursor
-                d = get(PRICES_V2, p) or {}
+                try:
+                    d = get(PRICES_V2, p) or {}
+                except RuntimeError as e:  # one bad market must not stop the backfill
+                    print(f"  skip market {m['market_id']}: {e}", file=sys.stderr, flush=True)
+                    d = {}
                 points.extend(d.get("data", []))
                 cursor = (d.get("pagination") or {}).get("next_cursor")
                 if not cursor or not d.get("data") or cursor in seen:
