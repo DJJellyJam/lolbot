@@ -128,10 +128,9 @@ def poly_series_rows(info, pev, kind, lead_h, max_stale_h) -> pd.DataFrame:
         d["won"] = (d["n_games"] > d["line"]).astype(float)
     else:
         t0 = d["team_0"].str.strip()
-        same = t0 == d["ml_team_0"]
-        other = t0 == d["ml_team_1"]
-        d = d[same | other].copy()
-        x_is_a = np.where((t0 == d["ml_team_0"]).loc[d.index], d["ml0_is_a"], ~d["ml0_is_a"].astype(bool)).astype(bool)
+        d = d[(t0 == d["ml_team_0"]) | (t0 == d["ml_team_1"])].copy()
+        t0 = d["team_0"].str.strip()
+        x_is_a = np.where(t0 == d["ml_team_0"], d["ml0_is_a"].astype(bool), ~d["ml0_is_a"].astype(bool))
         d["p_model"] = _p_cover(d, x_is_a, d["line"].to_numpy())
         margin = np.where(x_is_a, d["wins_a"] - d["wins_b"], d["wins_b"] - d["wins_a"])
         d["won"] = (margin > -d["line"]).astype(float)

@@ -165,9 +165,13 @@ def kalshi_build() -> None:
                 # Live candles use *_dollars / volume_fp; archived (/historical) ones use
                 # close / volume. Accept both.
                 close = lambda d: _f(d.get("close_dollars", d.get("close")))
+                hi = lambda d: _f(d.get("high_dollars", d.get("high")))
+                lo = lambda d: _f(d.get("low_dollars", d.get("low")))
                 crows.append({
                     "ticker": m["ticker"], "ts": c.get("end_period_ts"),
                     "bid": close(bid), "ask": close(ask), "last": close(px),
+                    # Traded price range within the candle (for limit-order fill checks).
+                    "trade_high": hi(px), "trade_low": lo(px),
                     "volume": _f(c.get("volume_fp", c.get("volume"))),
                 })
     if not mrows:
