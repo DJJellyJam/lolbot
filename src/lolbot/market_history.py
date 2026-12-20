@@ -198,9 +198,11 @@ def _is_team_outcomes(m: dict) -> bool:
     return len(outs) == 2 and not {o.strip().lower() for o in outs} & {"yes", "no", "over", "under"}
 
 
-def poly_list_markets() -> list[dict]:
-    """All closed LoL match-winner markets. Gamma's offset paging stops at ~2000,
-    so this walks /events/keyset (limit <= 50, cursor param `after_cursor`)."""
+def poly_list_markets(types: set[str] | None = None) -> list[dict]:
+    """All closed LoL match-winner markets (or, with `types`, the markets of those
+    sportsMarketTypes, e.g. child_moneyline, map_handicap, totals, kill_over_under_game).
+    Gamma's offset paging stops at ~2000, so this walks /events/keyset (limit <= 50,
+    cursor param `after_cursor`)."""
     out, cursor = [], None
     while True:
         p = {"tag_id": 65, "closed": "true", "limit": 50}
@@ -213,11 +215,16 @@ def poly_list_markets() -> list[dict]:
             if not VS_RE.search(title):
                 continue
             ms = e.get("markets", [])
-            winners = [m for m in ms if m.get("sportsMarketType") == "moneyline"]
-            if not winners and len(ms) == 1 and _is_team_outcomes(ms[0]):
-                winners = ms  # older single-market events without sportsMarketType
+            if types:
+                winners = [m for m in ms if m.get("sportsMarketType") in types]
+            else:
+                winners = [m for m in ms if m.get("sportsMarketType") == "moneyline"]
+                if not winners and len(ms) == 1 and _is_team_outcomes(ms[0]):
+                    winners = ms  # older single-market events without sportsMarketType
             for m in winners:
                 out.append({
+                    "market_type": m.get("sportsMarketType"), "line": m.get("line"),
+                    "group_title": m.get("groupItemTitle"),
                     "event_slug": e.get("slug"), "event_title": title,
                     "event_start": e.get("startTime") or e.get("startDate"),
                     "event_end": e.get("endDate"),
@@ -234,11 +241,19 @@ def poly_list_markets() -> list[dict]:
     return out
 
 
-def poly_backfill(limit: int | None) -> None:
+def poly_backfill(limit: int | None, types: list[str] | None = None) -> None:
+    """Price history for closed match-winner markets, or (types given) for other market
+    types, listed in poly_markets_ext.json. Types are fetched in the order given."""
     (CACHE / "poly").mkdir(parents=True, exist_ok=True)
-    markets = poly_list_markets()
-    print(f"polymarket: {len(markets)} closed LoL moneyline markets listed")
-    (CACHE / "poly_markets.json").write_text(json.dumps(markets), encoding="utf-8")
+    markets = poly_list_markets(set(types) if types else None)
+    if types:
+        order = {t: i for i, t in enumerate(types)}
+        markets.sort(key=lambda m: order.get(m["market_type"], 99))
+        print(f"polymarket: {len(markets)} closed markets of types {types}")
+        (CACHE / "poly_markets_ext.json").write_text(json.dumps(markets), encoding="utf-8")
+    else:
+        print(f"polymarket: {len(markets)} closed LoL moneyline markets listed")
+        (CACHE / "poly_markets.json").write_text(json.dumps(markets), encoding="utf-8")
     todo = [m for m in markets if not _cache_path("poly", str(m["market_id"])).exists()]
     if limit:
         todo = todo[:limit]
@@ -277,16 +292,21 @@ def poly_backfill(limit: int | None) -> None:
 
 
 def poly_build() -> None:
-    f = CACHE / "poly_markets.json"
-    if not f.exists():
-        print("polymarket: nothing cached yet")
-        return
+    for src, name in (("poly_markets.json", "poly"), ("poly_markets_ext.json", "poly_ext")):
+        if (CACHE / src).exists():
+            _poly_build(CACHE / src, name)
+        elif name == "poly":
+            print("polymarket: nothing cached yet")
+
+
+def _poly_build(f: Path, name: str) -> None:
     markets = json.loads(f.read_text(encoding="utf-8"))
     mrows, prows = [], []
     for m in markets:
         outs = json.loads(m.get("outcomes") or "[]")
         final = [_f(x) for x in json.loads(m.get("outcome_prices") or "[]")]
-        mrows.append({**{k: m.get(k) for k in ("event_slug", "event_title", "event_start",
+        mrows.append({**{k: m.get(k) for k in ("market_type", "line", "group_title", "question",
+                                                "event_slug", "event_title", "event_start",
                                                 "event_end", "market_id", "slug", "game_start",
                                                 "created", "closed_time")},
                       "team_0": outs[0] if outs else None, "team_1": outs[1] if len(outs) > 1 else None,
@@ -305,10 +325,11 @@ def poly_build() -> None:
     pr = pd.DataFrame(prows)
     if len(pr):
         pr["ts"] = pd.to_datetime(pr["ts"], unit="s", utc=True)
+    mk["line"] = pd.to_numeric(mk["line"], errors="coerce")
     OUT.mkdir(parents=True, exist_ok=True)
-    mk.to_parquet(OUT / "poly_markets.parquet", index=False)
-    pr.to_parquet(OUT / "poly_prices.parquet", index=False)
-    print(f"polymarket: {len(mk)} markets, {len(pr)} price points -> {OUT}")
+    mk.to_parquet(OUT / f"{name}_markets.parquet", index=False)
+    pr.to_parquet(OUT / f"{name}_prices.parquet", index=False)
+    print(f"{name}: {len(mk)} markets, {len(pr)} price points -> {OUT}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -316,12 +337,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("what", choices=["kalshi", "polymarket", "build"])
     ap.add_argument("--series", default="KXLOLGAME")
     ap.add_argument("--limit", type=int, default=None, help="max markets to fetch this run")
+    ap.add_argument("--types", default=None,
+                    help="Polymarket sportsMarketTypes to fetch instead of match winners, comma "
+                         "separated, e.g. child_moneyline,map_handicap,totals,kill_over_under_game")
     a = ap.parse_args(argv)
     if a.what == "kalshi":
         kalshi_backfill(a.series, a.limit)
         kalshi_build()
     elif a.what == "polymarket":
-        poly_backfill(a.limit)
+        poly_backfill(a.limit, a.types.split(",") if a.types else None)
         poly_build()
     else:
         kalshi_build()

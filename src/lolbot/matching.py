@@ -173,7 +173,10 @@ def main() -> int:
     starts = s["start"].values.astype("datetime64[us]")
     frames = []
     if (MK / "kalshi_markets.parquet").exists():
-        frames.append(kalshi_events(pd.read_parquet(MK / "kalshi_markets.parquet")))
+        k = pd.read_parquet(MK / "kalshi_markets.parquet")
+        # Team-winner series only; over/under, spread and prop series are matched elsewhere.
+        k = k[k["series"].isin(["KXLOLGAME", "KXLOLMAP"])]
+        frames.append(kalshi_events(k))
     if (MK / "poly_markets.parquet").exists():
         frames.append(poly_rows(pd.read_parquet(MK / "poly_markets.parquet")))
     mk = pd.concat(frames, ignore_index=True)
