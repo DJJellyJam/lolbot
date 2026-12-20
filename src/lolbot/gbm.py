@@ -45,11 +45,16 @@ PARAMS = dict(objective="binary", learning_rate=0.02, num_leaves=15, min_data_in
 # are off by default (no gain, see above).
 USE_ROLE_FEATURES = False
 _ROLES = ("_top_", "_jng_", "_mid_", "_bot_", "_sup_")
+# Champion-pool x patch-meta features (lolbot.champions): 2026 series log loss 0.5439 vs
+# 0.5441 without -- a tie -- so also off by default.
+USE_CHAMP_FEATURES = False
+_CHAMP = ("_pool_", "_champ_fit")
 
 
 def feature_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     diff = [c for c in df.columns if c.startswith("diff_")
-            and (USE_ROLE_FEATURES or not any(r in c for r in _ROLES))]
+            and (USE_ROLE_FEATURES or not any(r in c for r in _ROLES))
+            and (USE_CHAMP_FEATURES or not any(r in c for r in _CHAMP))]
     X = df[diff].copy()
     X["playoffs"] = df["playoffs"].astype(float)
     X["game_num"] = df["game"].astype(float)

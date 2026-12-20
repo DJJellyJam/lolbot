@@ -125,6 +125,10 @@ def player_form(pg: pd.DataFrame) -> pd.DataFrame:
     lu["p_overlap_prev"] = [len(a & b) if isinstance(b, frozenset) else np.nan
                             for a, b in zip(lu["players"], prev_lu)]
     side = side.join(lu.set_index(["gameid", "side"])["p_overlap_prev"])
+
+    # Champion pool vs current patch meta (lolbot.champions).
+    from lolbot.champions import pool_features
+    side = side.join(pool_features(pg).set_index(["gameid", "side"]))
     return side.reset_index()
 
 

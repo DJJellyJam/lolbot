@@ -255,9 +255,14 @@ def poly_backfill(limit: int | None, types: list[str] | None = None) -> None:
         print(f"polymarket: {len(markets)} closed LoL moneyline markets listed")
         (CACHE / "poly_markets.json").write_text(json.dumps(markets), encoding="utf-8")
     todo = [m for m in markets if not _cache_path("poly", str(m["market_id"])).exists()]
+    if types:
+        # Never-traded markets have no price history worth fetching.
+        todo = [m for m in todo if (_f(m.get("volume")) or 0) > 0]
     if limit:
         todo = todo[:limit]
     print(f"polymarket: fetching price history for {len(todo)} markets")
+    # Prop / per-game markets only keep coarse (3h) history: 15-min requests come back empty.
+    buckets = (None,) if types else (900, None)
     for i, m in enumerate(todo, 1):
         toks = json.loads(m["token_ids"] or "[]")
         if not toks:
@@ -270,7 +275,7 @@ def poly_backfill(limit: int | None, types: list[str] | None = None) -> None:
         created = _ts(m.get("created")) or (gs - 72 * 3600)
         start, end = max(created, gs - 72 * 3600), gs + 4 * 3600
         # Older markets only keep coarse history: fall back to the API's own resolution.
-        for bucket in (900, None):
+        for bucket in buckets:
             points, cursor, seen = [], None, set()
             while len(seen) < 100:
                 p = {"token_id": toks[0], "start": start, "end": end}
