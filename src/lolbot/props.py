@@ -191,10 +191,85 @@ def report(g: pd.DataFrame) -> None:
         print(f"  {name}: {out}")
 
 
+FB_FEATURES = ["blue_fb", "red_fb", "blue_fb_against", "red_fb_against", "diff_fb", "blue_ekpm", "red_ekpm",
+               "league_blue_fb", "diff_rating", "p_blue", "game", "playoffs", "league_cat"]
+
+
+def build_fb_frame() -> pd.DataFrame:
+    """First blood: one row per game, target = blue team got first blood."""
+    tg = pd.read_parquet(PROC / "team_games.parquet",
+                         columns=["gameid", "date", "league", "playoffs", "game", "side", "team_key",
+                                  "firstblood", "opp_firstblood", "kills", "opp_kills", "gamelength", "series_id"])
+    tg = tg[tg["firstblood"].notna() & tg["opp_firstblood"].notna()]
+    tg = tg.sort_values(["date", "gameid", "side"]).reset_index(drop=True)
+    tg["fb"] = tg["firstblood"].astype(float)
+    tg["fb_against"] = tg["opp_firstblood"].astype(float)
+    # early kill tempo proxy: kills per minute of the team's games
+    tg["ekpm"] = (tg["kills"] + tg["opp_kills"]) / (tg["gamelength"] / 60)
+    f = _ewm_prior(tg, "team_key", ["fb", "fb_against", "ekpm"], 12)
+    tg = pd.concat([tg[["gameid", "date", "league", "playoffs", "game", "side", "series_id", "fb"]],
+                    f.add_prefix("t_")], axis=1)
+    b = tg[tg["side"] == "Blue"].set_index("gameid")
+    r = tg[tg["side"] == "Red"].set_index("gameid")
+    g = b[["date", "league", "playoffs", "game", "series_id"]].join(r[[]], how="inner")
+    g["blue_got_fb"] = b["fb"]
+    g["blue_fb"], g["red_fb"] = b["t_fb"], r.loc[g.index, "t_fb"]
+    g["blue_fb_against"], g["red_fb_against"] = b["t_fb_against"], r.loc[g.index, "t_fb_against"]
+    g["blue_ekpm"], g["red_ekpm"] = b["t_ekpm"], r.loc[g.index, "t_ekpm"]
+    g["diff_fb"] = (g["blue_fb"] + g["red_fb_against"]) - (g["red_fb"] + g["blue_fb_against"])
+    g = g.reset_index().sort_values("date").reset_index(drop=True)
+    g["league_blue_fb"] = g.groupby("league")["blue_got_fb"].transform(
+        lambda s: s.shift(1).ewm(halflife=200, min_periods=1).mean())
+    gf = pd.read_parquet(PROC / "game_features.parquet", columns=["gameid", "diff_rating"])
+    g = g.merge(gf, on="gameid", how="left")
+    if (PROC / "gbm_game_preds.parquet").exists():
+        g = g.merge(pd.read_parquet(PROC / "gbm_game_preds.parquet", columns=["gameid", "p_blue"]),
+                    on="gameid", how="left")
+    g["league_cat"] = g["league"].astype("category")
+    return g
+
+
+def fit_binary(g: pd.DataFrame, features, target, name) -> pd.DataFrame:
+    params = dict(PARAMS, objective="binary")
+    X, y = g[features], g[target].astype(int)
+    tr = (g["date"] >= _ts(TRAIN_START)) & (g["date"] < _ts(VALID[0]))
+    va = (g["date"] >= _ts(VALID[0])) & (g["date"] < _ts(VALID[1]))
+    dtr = lgb.Dataset(X[tr], y[tr], categorical_feature=["league_cat"])
+    m = lgb.train(params, dtr, 5000, valid_sets=[lgb.Dataset(X[va], y[va], reference=dtr)],
+                  callbacks=[lgb.early_stopping(200, verbose=False)])
+    n_trees = max(m.best_iteration, 20)
+    imp = pd.Series(m.feature_importance("gain"), index=features)
+    print(f"{name}: {n_trees} trees; top features:",
+          (imp / imp.sum()).sort_values(ascending=False).head(6).round(3).to_dict())
+    p = np.full(len(g), np.nan)
+    months = pd.date_range(_ts(VALID[0]), g["date"].max() + pd.offsets.MonthBegin(1), freq="MS")
+    for m0, m1 in zip(months[:-1], months[1:]):
+        cur = (g["date"] >= m0) & (g["date"] < m1)
+        if cur.any():
+            trn = (g["date"] >= _ts(TRAIN_START)) & (g["date"] < m0)
+            mod = lgb.train(params, lgb.Dataset(X[trn], y[trn], categorical_feature=["league_cat"]), n_trees)
+            p[cur.to_numpy()] = mod.predict(X[cur])
+    g = g.assign(p=p)
+    from lolbot.evaluate import scores
+    for per, msk in (("valid 2024-25", va), ("test 2026", g["date"] >= _ts(TEST_START))):
+        d = g[msk & g["p"].notna()]
+        base = d["league_blue_fb"].fillna(0.5).clip(0.01, 0.99)
+        print(f"  {per}: model {scores(d[target], d['p'])}  | league base rate logloss "
+              f"{scores(d[target], base)['logloss']}  | spread of p: 10-90% "
+              f"{d['p'].quantile(.1):.3f}-{d['p'].quantile(.9):.3f}")
+    return g
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["kills"])
+    ap.add_argument("what", choices=["kills", "fb"])
     a = ap.parse_args(argv)
+    if a.what == "fb":
+        g = fit_binary(build_fb_frame(), FB_FEATURES, "blue_got_fb", "first blood")
+        g[["gameid", "date", "league", "series_id", "game", "blue_got_fb", "p"]].rename(
+            columns={"p": "p_blue_fb"}).to_parquet(PROC / "fb_preds.parquet", index=False)
+        print(f"wrote {PROC / 'fb_preds.parquet'}")
+        return 0
     g = build_kills_frame()
     print(f"{len(g):,} games with kill data")
     g = fit_kills(g)
