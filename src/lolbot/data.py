@@ -147,6 +147,8 @@ def build_games(team_games: pd.DataFrame, player_games: pd.DataFrame) -> pd.Data
         "blue_name": b["teamname"].values,
         "blue_win": b["result"].astype(int).values,
     })
+    # .values drops the timezone; restore UTC.
+    games["date"] = pd.to_datetime(games["date"]).dt.tz_localize("UTC")
     games["red_key"] = r.loc[games["gameid"], "team_key"].values
     games["red_name"] = r.loc[games["gameid"], "teamname"].values
 

@@ -1,0 +1,324 @@
+"""Backfill historical LoL match prices from Kalshi and Polymarket (read-only).
+
+Kalshi:     settled markets from /historical/markets (archive) and /markets?status=settled
+            (recent), plus hourly candlesticks (yes bid/ask/last) for each market.
+Polymarket: closed "A vs B" LoL events (tag 65), their moneyline markets, and
+            15-minute price history (72h before start to 4h after) from
+            data-api /v2/prices-history. Prices are mid/last, not bid/ask.
+
+Output (data/markets/):
+    kalshi_markets.parquet, kalshi_candles.parquet
+    poly_markets.parquet,   poly_prices.parquet
+Raw responses are cached per market in data/markets/cache/ so the backfill is
+resumable: re-running only fetches what is missing.
+
+Usage:
+    python -m lolbot.market_history kalshi   [--series KXLOLGAME] [--limit N]
+    python -m lolbot.market_history polymarket [--limit N]
+    python -m lolbot.market_history build      # rebuild parquet from cache
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "data" / "markets"
+CACHE = OUT / "cache"
+UA = {"User-Agent": "lolbot-research/0.1", "Accept": "application/json"}
+KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
+GAMMA = "https://gamma-api.polymarket.com"
+PRICES_V2 = "https://data-api.polymarket.com/v2/prices-history"
+MIN_INTERVAL = 0.25  # seconds between requests (~4 req/s)
+
+_last = [0.0]
+
+
+def get(url: str, params: dict | None = None, retries: int = 4):
+    if params:
+        url = f"{url}?{urllib.parse.urlencode(params)}"
+    for attempt in range(retries + 1):
+        wait = MIN_INTERVAL - (time.monotonic() - _last[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last[0] = time.monotonic()
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if e.code in (429, 500, 502, 503, 504) and attempt < retries:
+                time.sleep(2 ** attempt * 2)
+                continue
+            raise RuntimeError(f"HTTP {e.code} for {url}: {e.read()[:200]!r}")
+        except (urllib.error.URLError, TimeoutError) as e:
+            if attempt < retries:
+                time.sleep(2 ** attempt * 2)
+                continue
+            raise RuntimeError(f"{e} for {url}")
+
+
+def _ts(s: str | None) -> int | None:
+    if not s:
+        return None
+    return int(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp())
+
+
+def _cache_path(kind: str, key: str) -> Path:
+    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in key)
+    return CACHE / kind / f"{safe}.json"
+
+
+# ----------------------------------------------------------------------------- Kalshi
+
+def kalshi_list_markets(series: str) -> list[dict]:
+    markets = []
+    for path, extra in (("/historical/markets", {}), ("/markets", {"status": "settled"})):
+        cursor = None
+        while True:
+            p = {"series_ticker": series, "limit": 1000, **extra}
+            if cursor:
+                p["cursor"] = cursor
+            d = get(KALSHI + path, p) or {}
+            ms = d.get("markets", [])
+            for m in ms:
+                m["_source"] = "historical" if path.startswith("/historical") else "live"
+            markets.extend(ms)
+            cursor = d.get("cursor")
+            if not cursor or not ms:
+                break
+    # The archive and the live endpoint can overlap; keep one per ticker.
+    seen, uniq = set(), []
+    for m in markets:
+        if m["ticker"] not in seen:
+            seen.add(m["ticker"])
+            uniq.append(m)
+    return uniq
+
+
+def kalshi_backfill(series: str, limit: int | None) -> None:
+    (CACHE / "kalshi").mkdir(parents=True, exist_ok=True)
+    markets = kalshi_list_markets(series)
+    print(f"kalshi {series}: {len(markets)} settled markets listed")
+    (CACHE / f"kalshi_markets_{series}.json").write_text(json.dumps(markets), encoding="utf-8")
+    todo = [m for m in markets if not _cache_path("kalshi", m["ticker"]).exists()]
+    if limit:
+        todo = todo[:limit]
+    print(f"kalshi {series}: fetching candles for {len(todo)} markets")
+    for i, m in enumerate(todo, 1):
+        start, end = _ts(m.get("open_time")), _ts(m.get("close_time"))
+        if not start or not end:
+            continue
+        params = {"start_ts": start, "end_ts": end, "period_interval": 60}
+        if m["_source"] == "historical":
+            d = get(f"{KALSHI}/historical/markets/{m['ticker']}/candlesticks", params)
+        else:
+            d = get(f"{KALSHI}/series/{series}/markets/{m['ticker']}/candlesticks", params)
+        _cache_path("kalshi", m["ticker"]).write_text(json.dumps(d or {}), encoding="utf-8")
+        if i % 200 == 0:
+            print(f"  {i}/{len(todo)}")
+
+
+def _f(x):
+    try:
+        return None if x in (None, "") else float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def kalshi_build() -> None:
+    mrows, crows = [], []
+    for f in sorted(CACHE.glob("kalshi_markets_*.json")):
+        series = f.stem.replace("kalshi_markets_", "")
+        for m in json.loads(f.read_text(encoding="utf-8")):
+            mrows.append({
+                "series": series, "ticker": m["ticker"], "event": m.get("event_ticker"),
+                "team": m.get("yes_sub_title"), "opponent": m.get("no_sub_title"),
+                "title": m.get("title"), "result": m.get("result"),
+                "open_time": m.get("open_time"), "close_time": m.get("close_time"),
+                "occurrence": m.get("occurrence_datetime") or m.get("expected_expiration_time"),
+                "volume": _f(m.get("volume_fp")), "rules": m.get("rules_primary"),
+            })
+            cp = _cache_path("kalshi", m["ticker"])
+            if not cp.exists():
+                continue
+            for c in (json.loads(cp.read_text(encoding="utf-8")) or {}).get("candlesticks", []):
+                bid, ask, px = c.get("yes_bid") or {}, c.get("yes_ask") or {}, c.get("price") or {}
+                crows.append({
+                    "ticker": m["ticker"], "ts": c.get("end_period_ts"),
+                    "bid": _f(bid.get("close_dollars")), "ask": _f(ask.get("close_dollars")),
+                    "last": _f(px.get("close_dollars")), "volume": _f(c.get("volume_fp")),
+                })
+    if not mrows:
+        print("kalshi: nothing cached yet")
+        return
+    mk = pd.DataFrame(mrows)
+    for col in ("open_time", "close_time", "occurrence"):
+        mk[col] = pd.to_datetime(mk[col], utc=True, errors="coerce")
+    cd = pd.DataFrame(crows)
+    if len(cd):
+        cd["ts"] = pd.to_datetime(cd["ts"], unit="s", utc=True)
+    OUT.mkdir(parents=True, exist_ok=True)
+    mk.to_parquet(OUT / "kalshi_markets.parquet", index=False)
+    cd.to_parquet(OUT / "kalshi_candles.parquet", index=False)
+    print(f"kalshi: {len(mk)} markets, {len(cd)} hourly candles -> {OUT}")
+
+
+# ------------------------------------------------------------------------- Polymarket
+
+VS_RE = re.compile(r"\svs\.?\s", re.I)
+
+
+def _is_team_outcomes(m: dict) -> bool:
+    try:
+        outs = json.loads(m.get("outcomes") or "[]")
+    except ValueError:
+        return False
+    return len(outs) == 2 and not {o.strip().lower() for o in outs} & {"yes", "no", "over", "under"}
+
+
+def poly_list_markets() -> list[dict]:
+    """All closed LoL match-winner markets. Gamma's offset paging stops at ~2000,
+    so this walks /events/keyset (limit <= 50, cursor param `after_cursor`)."""
+    out, cursor = [], None
+    while True:
+        p = {"tag_id": 65, "closed": "true", "limit": 50}
+        if cursor:
+            p["after_cursor"] = cursor
+        d = get(f"{GAMMA}/events/keyset", p) or {}
+        ev = d.get("events", [])
+        for e in ev:
+            title = e.get("title") or ""
+            if not VS_RE.search(title):
+                continue
+            ms = e.get("markets", [])
+            winners = [m for m in ms if m.get("sportsMarketType") == "moneyline"]
+            if not winners and len(ms) == 1 and _is_team_outcomes(ms[0]):
+                winners = ms  # older single-market events without sportsMarketType
+            for m in winners:
+                out.append({
+                    "event_slug": e.get("slug"), "event_title": title,
+                    "event_start": e.get("startTime") or e.get("startDate"),
+                    "event_end": e.get("endDate"),
+                    "market_id": m.get("id"), "slug": m.get("slug"),
+                    "question": m.get("question"),
+                    "game_start": m.get("gameStartTime"),
+                    "outcomes": m.get("outcomes"), "outcome_prices": m.get("outcomePrices"),
+                    "token_ids": m.get("clobTokenIds"), "volume": m.get("volume"),
+                    "created": m.get("createdAt"), "closed_time": m.get("closedTime"),
+                })
+        cursor = d.get("next_cursor")
+        if not cursor or not ev:
+            break
+    return out
+
+
+def poly_backfill(limit: int | None) -> None:
+    (CACHE / "poly").mkdir(parents=True, exist_ok=True)
+    markets = poly_list_markets()
+    print(f"polymarket: {len(markets)} closed LoL moneyline markets listed")
+    (CACHE / "poly_markets.json").write_text(json.dumps(markets), encoding="utf-8")
+    todo = [m for m in markets if not _cache_path("poly", str(m["market_id"])).exists()]
+    if limit:
+        todo = todo[:limit]
+    print(f"polymarket: fetching price history for {len(todo)} markets")
+    for i, m in enumerate(todo, 1):
+        toks = json.loads(m["token_ids"] or "[]")
+        if not toks:
+            continue
+        # v2 prices-history: start..end must span <= 15 days; bucket_seconds 300/900 work
+        # (3600 returns nothing). Fetch 72h before scheduled start to 4h after, 15-min buckets.
+        gs = _ts(m.get("game_start")) or _ts(m.get("event_end"))
+        if not gs:
+            continue
+        created = _ts(m.get("created")) or (gs - 72 * 3600)
+        start, end = max(created, gs - 72 * 3600), gs + 4 * 3600
+        # Older markets only keep coarse history: fall back to the API's own resolution.
+        for bucket in (900, None):
+            points, cursor, seen = [], None, set()
+            while len(seen) < 100:
+                p = {"token_id": toks[0], "start": start, "end": end}
+                if bucket:
+                    p["bucket_seconds"] = bucket
+                if cursor:
+                    p["cursor"] = cursor
+                d = get(PRICES_V2, p) or {}
+                points.extend(d.get("data", []))
+                cursor = (d.get("pagination") or {}).get("next_cursor")
+                if not cursor or not d.get("data") or cursor in seen:
+                    break
+                seen.add(cursor)
+            if any(pt.get("resolution_seconds") for pt in points):
+                break
+        _cache_path("poly", str(m["market_id"])).write_text(json.dumps(points), encoding="utf-8")
+        if i % 200 == 0:
+            print(f"  {i}/{len(todo)}")
+
+
+def poly_build() -> None:
+    f = CACHE / "poly_markets.json"
+    if not f.exists():
+        print("polymarket: nothing cached yet")
+        return
+    markets = json.loads(f.read_text(encoding="utf-8"))
+    mrows, prows = [], []
+    for m in markets:
+        outs = json.loads(m.get("outcomes") or "[]")
+        final = [_f(x) for x in json.loads(m.get("outcome_prices") or "[]")]
+        mrows.append({**{k: m.get(k) for k in ("event_slug", "event_title", "event_start",
+                                                "event_end", "market_id", "slug", "game_start",
+                                                "created", "closed_time")},
+                      "team_0": outs[0] if outs else None, "team_1": outs[1] if len(outs) > 1 else None,
+                      "final_0": final[0] if final else None, "volume": _f(m.get("volume"))})
+        cp = _cache_path("poly", str(m["market_id"]))
+        if cp.exists():
+            for pt in json.loads(cp.read_text(encoding="utf-8")):
+                if not pt.get("resolution_seconds"):
+                    continue  # resolution 0 = settlement value, not a tradable price
+                prows.append({"market_id": m["market_id"], "ts": pt.get("timestamp"),
+                              "price_0": _f(pt.get("price")),
+                              "resolution_s": pt.get("resolution_seconds")})
+    mk = pd.DataFrame(mrows)
+    for col in ("event_start", "event_end", "game_start", "created", "closed_time"):
+        mk[col] = pd.to_datetime(mk[col], utc=True, errors="coerce", format="mixed")
+    pr = pd.DataFrame(prows)
+    if len(pr):
+        pr["ts"] = pd.to_datetime(pr["ts"], unit="s", utc=True)
+    OUT.mkdir(parents=True, exist_ok=True)
+    mk.to_parquet(OUT / "poly_markets.parquet", index=False)
+    pr.to_parquet(OUT / "poly_prices.parquet", index=False)
+    print(f"polymarket: {len(mk)} markets, {len(pr)} price points -> {OUT}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=["kalshi", "polymarket", "build"])
+    ap.add_argument("--series", default="KXLOLGAME")
+    ap.add_argument("--limit", type=int, default=None, help="max markets to fetch this run")
+    a = ap.parse_args(argv)
+    if a.what == "kalshi":
+        kalshi_backfill(a.series, a.limit)
+        kalshi_build()
+    elif a.what == "polymarket":
+        poly_backfill(a.limit)
+        poly_build()
+    else:
+        kalshi_build()
+        poly_build()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
