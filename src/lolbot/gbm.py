@@ -172,12 +172,28 @@ def main(argv=None) -> int:
     ap.add_argument("--train-on", choices=["actual", "last", "roster"], default="actual",
                     help="features the model is TRAINED on for series first games: actual lineups "
                          "(default) or an assumed lineup, matching what a live bettor knows")
+    ap.add_argument("--extra", action="append", default=[],
+                    help="experimental feature set: merges data/processed/extra_features_<NAME>.parquet "
+                         "(gameid + diff_*/x_* columns, lineup-independent) into every frame. Repeatable.")
+    ap.add_argument("--side-intercept", action="store_true",
+                    help="old behaviour: series Platt with an intercept (learns game-1 blue side; "
+                         "only valid when sides are known before betting)")
     a = ap.parse_args(argv)
     if a.lastlineup and "last" not in a.alt:
         a.alt.append("last")
 
     df = pd.read_parquet(PROC / "game_features.parquet")
+    extra_cols = []
+    for nm in a.extra:
+        ex = pd.read_parquet(PROC / f"extra_features_{nm}.parquet")
+        cols = [c for c in ex.columns if c != "gameid"]
+        df = df.drop(columns=[c for c in cols if c in df.columns]).merge(ex, on="gameid", how="left")
+        extra_cols += cols
+        print(f"extra features {nm}: {cols}")
     X, diff = feature_frame(df)
+    for c in extra_cols:
+        if c.startswith("x_"):  # symmetric (non-difference) extras, e.g. patch age
+            X[c] = df[c].astype(float)
     y = df["blue_win"].astype(int)
     if a.tune:
         tune(df, X, y).to_csv(PROC / "gbm_tuning.csv", index=False)
@@ -188,7 +204,13 @@ def main(argv=None) -> int:
     alts = {}
     for kind in a.alt:
         alt = pd.read_parquet(PROC / f"game_features_{kind}lineup.parquet")
+        if extra_cols:
+            alt = alt.drop(columns=[c for c in extra_cols if c in alt.columns]).merge(
+                df[["gameid"] + extra_cols], on="gameid", how="left")
         Xa, _ = feature_frame(alt)
+        for c in extra_cols:
+            if c.startswith("x_"):
+                Xa[c] = alt[c].astype(float)
         pos = pd.Series(np.arange(len(df)), index=df["gameid"]).loc[alt["gameid"]].to_numpy()
         X_alt = X.copy()
         X_alt.iloc[pos] = Xa[X.columns].to_numpy()
@@ -224,7 +246,7 @@ def main(argv=None) -> int:
         preds = base.copy()
         preds["p_blue"], preds["p_blue_neutral"] = p, pn
         print(f"\n{name} series calibration (fitted on validation):")
-        sp = calibrate_series(series_raw(preds, series))
+        sp = calibrate_series(series_raw(preds, series), side_neutral=not a.side_intercept)
         out[name] = (preds, sp)
 
     print(f"\n=== TEST {TEST_START}+ : series level ===")
@@ -234,6 +256,14 @@ def main(argv=None) -> int:
         _series_scores("previous gbm", pd.read_parquet(PROC / "gbm_series_preds.parquet"), None)
     for name in out:
         _series_scores(name, out[name][1], None)
+    print(f"\n=== VALIDATION {VALID[0]}..{VALID[1]} (walk-forward; the keep/drop gate for new features) ===")
+    for name in out:
+        if name.endswith("static"):
+            continue
+        sv = _window(out[name][1], "start", *VALID)
+        sv = sv[sv["p_series_a"].notna()]
+        op = sv["start"].dt.month.isin([1]) & (sv["start"].dt.day <= 31)
+        print(f"{name:22} series {scores(sv['a_win'], sv['p_series_a'])}  January {scores(sv.loc[op, 'a_win'], sv.loc[op, 'p_series_a'])['logloss']}")
 
     print("\nCalibration (test, game level, walk-forward):")
     print(calibration_table(t["blue_win"], pw[te.values]).to_string())

@@ -123,6 +123,7 @@ def roster_adjusted(last: pd.DataFrame, rc: pd.DataFrame, pg: pd.DataFrame, lead
     starter = ~rc["role_modifier"].fillna("").str.lower().str.contains("sub|trainee|stand", regex=True)
     rc = rc[starter | (rc["direction"].str.lower() == "leave")]
     lp_teams = rc["team_norm"].unique()
+    rc_by_team = {t: d.sort_values("date") for t, d in rc.groupby("team_norm")}
 
     team_cache: dict[str, set] = {}
 
@@ -156,7 +157,11 @@ def roster_adjusted(last: pd.DataFrame, rc: pd.DataFrame, pg: pd.DataFrame, lead
         prev_date = grp["prev_date"].iloc[0] if "prev_date" in grp else None
         names = lp_names_for(team_key)
         if names:
-            ch = rc[rc["team_norm"].isin(names) & (rc["date"] < bet_time)]
+            # Leaguepedia dates have day precision and in-season substitutions are often
+            # dated the match day (sometimes retro-dated), so only use moves dated at least
+            # a full day before the bet.
+            ch = pd.concat([rc_by_team[n] for n in names]) if len(names) > 1 else rc_by_team[next(iter(names))]
+            ch = ch[ch["date"] <= bet_time - pd.Timedelta(hours=24)]
             if prev_date is not None and pd.notna(prev_date):
                 ch = ch[ch["date"] >= prev_date.normalize()]
             changed = False
@@ -212,9 +217,15 @@ def build_lastlineup(mode: str = "last", lead_h: float = 6.0) -> pd.DataFrame:
           f"{(cmp_['p_gd15'] - cmp_['blue_p_gd15']).abs().max():.2e}")
 
     tg = last_lineups(games, is_first)
+    overlap = None
     if mode == "roster":
         rc = pd.read_parquet(ROOT / "data" / "leaguepedia" / "roster_changes.parquet")
+        prev = tg[tg["player_key"].notna()].groupby(["gameid", "side"])["player_key"].agg(set)
         tg = roster_adjusted(tg, rc, pg, lead_h)
+        cur = tg[tg["player_key"].notna()].groupby(["gameid", "side"])["player_key"].agg(set)
+        # How many of the expected starters (after announced moves) played the team's last
+        # game: the honest counterpart of p_overlap_prev.
+        overlap = pd.Series({k: float(len(v & prev.get(k, set()))) for k, v in cur.items()})
     tg = tg[tg["player_key"].notna()]
     lf = lineup_features(states, tg)
     # Hybrid ratings with the assumed lineups (same pre-game ratings, different players).
@@ -234,7 +245,12 @@ def build_lastlineup(mode: str = "last", lead_h: float = 6.0) -> pd.DataFrame:
         out[f"diff_{c}"] = out[f"blue_{c}"] - out[f"red_{c}"]
     out["blue_p_overlap_prev"] = 5.0
     out["red_p_overlap_prev"] = 5.0
-    out["diff_p_overlap_prev"] = 0.0
+    if overlap is not None:
+        out["blue_p_overlap_prev"] = [overlap.get((g, "Blue"), 5.0) for g in out["gameid"]]
+        out["red_p_overlap_prev"] = [overlap.get((g, "Red"), 5.0) for g in out["gameid"]]
+        print(f"roster mode: {(out['blue_p_overlap_prev'] < 5).mean():.1%} of blue sides expected to change "
+              f"(announced moves)")
+    out["diff_p_overlap_prev"] = out["blue_p_overlap_prev"] - out["red_p_overlap_prev"]
     h = hp.set_index("gameid")[["s_blue_alt", "s_red_alt", "s_blue", "s_red"]]
     out = out.merge(h, left_on="gameid", right_index=True, how="left", suffixes=("", "_h"))
     out["diff_rating"] = out["s_blue_alt"] - out["s_red_alt"]

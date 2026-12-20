@@ -206,3 +206,38 @@ Rolling bets: free +7.1% (213) vs sum-to-1 +3.5% (286). Keep the free blend.
 - Each rolling run also searches 9 thresholds x 2 scopes internally (fixed procedure).
 - With ~50 looks, a +7% result with a CI touching -3% is weak evidence. The 2027 season
   is the real test; the CLV t-stat is the most trustworthy signal we have.
+
+## Part B: new variables. Hypotheses written BEFORE testing (2026-12-20)
+
+Gate for keeping a variable: honest setup (previous-lineup or roster-adjusted features for
+series first games), walk-forward 2024-25 series log loss AND calibration (ECE) improve,
+and Kalshi CLV on 2026 does not get worse (2024-25 has no market prices, so the CLV check
+necessarily uses 2026 and adds a look at it; counted in the trial log). Every result is
+reported, kept or dropped. Harness: `gbm --extra <name>` (lineup-independent features
+merged into every frame), `gbm --alt roster` (lineup features).
+
+- **H1 Roster-adjusted lineups.** Applying Leaguepedia roster moves dated >= 24h before the
+  bet to each team's previous lineup, and using the announced overlap with that lineup as
+  `p_overlap_prev` (instead of a fixed 5), recovers part of the log-loss gap between the
+  previous-lineup model (2026: 0.5636) and the actual-lineup model (0.5441), most of all at
+  season start and after breaks.
+- **H2 Season-start rating reset.** The hybrid rating's yearly regression (0.4) and new
+  player/team offsets were tuned on all games; tuned on 2024-25 openers with honest
+  lineups they improve opener accuracy without hurting the rest of the season.
+- **H3 Region-adjusted transfers.** A player moving to a different league keeps a raw
+  rating earned against other opponents; teams with recent imports are mis-rated in a
+  consistent direction (residual of the model), fixable with a per-league-pair offset
+  estimated from international results.
+- **H4 Patch adaptation.** Teams differ in how fast they adapt to a new patch; a team's
+  past results relative to expectation in the first games after patch changes predicts its
+  results early in the next patch (feature: adaptation residual x games since patch).
+- **H5 Schedule/travel.** Back-to-back days, games in the last 3 days and playing an
+  international event outside the team's home region affect results beyond rest days.
+- **H6 Side by patch.** The blue-side advantage varies by patch; a rolling pre-game
+  patch-level blue win rate improves per-game predictions where the side is known
+  (games 2+, per-map markets).
+- **H7 Fearless pool depth.** In Fearless draft, champion-pool depth matters more in games
+  3-5; pool depth adds information for later games even though it did not help overall.
+- **H8 Game-1 side known in advance.** Kalshi prices the game-1 blue side at ~0 while it
+  wins 52-53%; if a public schedule (Leaguepedia MatchSchedule Team1) reliably names the
+  game-1 blue side before betting, the side intercept becomes legitimate (+~3 points).

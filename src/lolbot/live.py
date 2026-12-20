@@ -218,7 +218,7 @@ def replay(date: str, days: int = 3) -> None:
 
 # ----------------------------------------------------------------------------- strategy
 
-def write_strategy(rows_file: str = "backtest_rows_gbmlast.parquet", min_bets: int = 40) -> dict:
+def write_strategy(rows_file: str = "backtest_rows_gbmlastN.parquet", min_bets: int = 40) -> dict:
     """Freeze the betting rule the rolling backtest would use next: per venue, the
     market/model blend fitted on all history and the threshold + league scope with the
     best historical ROI (>= min_bets bets). Written to data/paper/strategy.json."""
