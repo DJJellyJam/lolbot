@@ -6,12 +6,10 @@ __pycache__/
 # Logs
 logs/
 
-# Data: raw downloads are large (~100 MB/yr each, near GitHub's file limit) and re-downloadable
-data/oracles_elixir/
+# Data: everything under data/ stays out of git (raw OE CSVs, processed parquet,
+# price snapshots, market history). It is large and can be rebuilt/re-downloaded.
+data/
 *.part
-
-# Price snapshots grow ~10+ MB/day during the season; kept out of git by default
-data/prices/
 
 # Editors / OS
 .vscode/
