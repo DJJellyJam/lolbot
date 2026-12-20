@@ -173,7 +173,21 @@ def _logit(p):
     return np.log(p / (1 - p))
 
 
-def calibrate_series(s: pd.DataFrame) -> pd.DataFrame:
+def platt_fit(p_raw, a_win, side_neutral: bool = False) -> LogisticRegression:
+    """Platt scaling of series probabilities for team_a.
+
+    team_a is the game-1 BLUE side, so an intercept learns "game-1 blue wins more often"
+    (about +0.1 logit). That is only usable when the game-1 side is known before the bet.
+    side_neutral=True fits on both orientations without an intercept, so the calibrated
+    probability depends only on team strength: P(A) + P(B) = 1 whichever team is "a"."""
+    x = _logit(p_raw).reshape(-1, 1)
+    y = np.asarray(a_win, float)
+    if side_neutral:
+        return LogisticRegression(alpha=1e-6, fit_intercept=False).fit(np.r_[x, -x], np.r_[y, 1 - y])
+    return LogisticRegression(alpha=1e-6).fit(x, y)
+
+
+def calibrate_series(s: pd.DataFrame, side_neutral: bool = False) -> pd.DataFrame:
     """Per-best-of Platt scaling fitted on the validation window only."""
     s = s.copy()
     s["p_series_a"] = s["p_series_raw"]
@@ -183,7 +197,7 @@ def calibrate_series(s: pd.DataFrame) -> pd.DataFrame:
         tr = fit[fit["best_of"] == bo]
         if len(tr) < 200:
             continue
-        lr = LogisticRegression(alpha=1e-6).fit(_logit(tr["p_series_raw"]).reshape(-1, 1), tr["a_win"])
+        lr = platt_fit(tr["p_series_raw"], tr["a_win"], side_neutral)
         m = (s["best_of"] == bo) & s["p_series_raw"].notna()
         s.loc[m, "p_series_a"] = lr.predict_proba(_logit(s.loc[m, "p_series_raw"]).reshape(-1, 1))[:, 1]
         print(f"  Bo{bo} calibration: slope {lr.coef_[0][0]:.3f} intercept {lr.intercept_[0]:.3f} (n={len(tr)})")

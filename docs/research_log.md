@@ -109,3 +109,100 @@ Kalshi: KXLOLGAME 5,942 markets; KXLOLMAP 10,518; KXLOLTOTALMAPS 2,814; Worlds-o
 ($1.65B traded), series winner ($1.38B), map handicap ($94M), games total ($31M), total
 kills per game ($18M, 26k markets), first blood ($2.3M). Polymarket keeps only 3-hour
 price history for prop and per-game markets.
+
+## Robustness review, part A (2026-12-20, after external review)
+
+Setup for everything below: honest previous-lineup model, bets 6h before start, Kalshi
+taker at ask + fee, Polymarket at price + 1c, rolling monthly selection (`lolbot.robustness`).
+
+### Side leak found and fixed (important)
+- `team_a` is the game-1 BLUE side. The per-best-of Platt calibration had an intercept
+  (+0.10..+0.12 logit, about +2.5 points) that learned "game-1 blue wins more often".
+  Game-1 sides are generally not known 6h ahead, so the model was using information the
+  market did not have. Live (`live.py`) was worse: there team_a is alphabetical, so the
+  intercept favoured an arbitrary team.
+- Fix: `ratings.platt_fit(side_neutral=True)` (both orientations, no intercept); used by
+  `live.calibrators`; `robustness neutralize` writes `<model>N` series preds.
+- Evidence the side matters: 2026 Kalshi team_a markets: market 0.496, actual 0.521.
+  OE 2024-26 game-1 blue series win rate 51-56% by year/format. Kalshi prices it as ~0.
+  => a side signal is worth ~3 points IF the game-1 side can be known before betting
+  (open question, part B).
+
+| Honest Kalshi 6h (rolling) | bets | ROI [90% CI] | Polymarket |
+|---|---|---|---|
+| gbmlast (with side intercept) | 186 | +10.6% [-0.1, +21.0] | +7.5% [-5.4, +20.2] |
+| **gbmlastN (side-neutral) = new honest baseline** | 213 | **+7.1% [-3.0, +16.8]** | +3.0% [-10.3, +15.7] |
+
+### Fees (verified from Kalshi's public API `/series/{ticker}`, 2026-12-20)
+KXLOLGAME, KXLOLMAP, KXLOLTOTALMAPS, KXLOLSPREAD, KXLOLKILLS: `fee_type = quadratic`,
+`fee_multiplier = 1`, no scheduled fee changes for any LoL series. Taker fee =
+ceil(0.07*P*(1-P)) per contract: the backtest is right. **Makers pay nothing** on these
+series (the "quadratic_with_maker_fees" type is not used): `execution.py`'s 0.0175 maker
+fee was too pessimistic, but maker fills still underperform taker bets (adverse selection),
+so the conclusion stands.
+
+### Closing-line value (gbmlastN, close = last mid before OE start)
+- Kalshi: 213 bets, mean CLV +1.7c vs entry mid (t = 2.8), 61% positive, 8% unchanged.
+  Close minus all-in cost -1.1c (fees+spread eat it at the close). ROI when CLV>0 +16.8%
+  (130), CLV<=0 -8.9% (83).
+- Polymarket (only Jul+ has fine prices): 92 bets, mean CLV +4.1c (t = 4.1).
+- Reading: the market moves toward us after we bet, so the model carries information the
+  market has not priced yet. Positive CLV is the best evidence of a real edge we have.
+
+### Horse race: logit(close) ~ logit(price at L) + logit(model), Kalshi, 2,535 series
+| L | coef price | coef model (t) | corr(model-price, move) | move direction hit |
+|---|---|---|---|---|
+| 12h | 0.85 | 0.20 (t 10.6) | 0.35 | 64% |
+| 6h | 0.95 | 0.08 (t 6.1) | 0.17 | 57% |
+| 1h | 0.99 | 0.01 (t 1.2) | 0.06 | 53% |
+The model predicts price movement strongly 12h out, less at 6h, not at 1h: the market
+absorbs our information during the day. Betting earlier captures more of it, but earlier
+bets more often have a team play in between (guard drops ~4%).
+
+### Where the honest Kalshi profit comes from (gbmlastN, 213 bets, +7.8 units)
+- By month: Apr +3.5, May +1.4, Jun +1.4, Jul -1.6, Aug +1.8, Sep +1.0, Oct +0.4.
+  Without the best month +4.3; without the best 2 months +2.5. Spread across months.
+- By tier: **minor leagues +12.2% (140 bets, +8.3u); major -1.2% (73, -0.5u).**
+- Favourites +5.8% (111), underdogs +9.8% (102). Price <20c: +41% on 18 bets (noise);
+  excluding <20c: +6.2% (195). Not a longshot artefact.
+- By league: LPLOL +5.1u of 7.8 (12 bets, +87%). **Without LPLOL +2.7u; without the best
+  3 leagues -2.3u.** The profit is concentrated in a few minor leagues: fragile.
+- Polymarket: minor +6.5%, major -7.6%; favourites +12%, underdogs -14%. All unverified
+  (see tradability).
+
+### Blend calibration (out of sample, Kalshi)
+| | log loss | slope | intercept (team_a) | ECE |
+|---|---|---|---|---|
+| market | 0.5565 | 1.05 | +0.15 | 0.031 |
+| model (side-neutral) | 0.5735 | 0.91 | +0.14 | 0.035 |
+| free blend (w 0.67 mkt + 0.44 model) | 0.5524 | 1.00 | +0.15 | 0.035 |
+| sum-to-1 blend (w_model 0.38) | 0.5527 | 1.08 | +0.15 | 0.036 |
+The free blend's weights summing to 1.11 just sharpens it: its slope is 1.00 (well
+calibrated); the sum-to-1 blend is under-confident (slope 1.08). The remaining intercept
+is the game-1 side effect that neither the market nor the neutral model knows.
+Rolling bets: free +7.1% (213) vs sum-to-1 +3.5% (286). Keep the free blend.
+
+### Integrity / late-move filter (Kalshi, gbmlastN)
+- Diagnostic (uses future prices, not a rule): minor-league bets whose price fell >=5c by
+  1h before start: 5 bets, all lost (-100%); the rest +9.5% (208).
+- Usable rule (wait, recheck 1h before, buy at the 1h ask): all candidates +3.8%; skip
+  those that moved >=5c against us +6.1% (207). Still worse than betting at 6h (+7.1%),
+  because waiting gives up the CLV. Not adopted; revisit with live depth/price logging.
+
+### Tradability (to settle before any Polymarket result counts)
+- Every Polymarket figure here uses the INTERNATIONAL Polymarket (gamma-api/data-api).
+  US residents are close-only there. Polymarket US (CFTC-regulated app) is a different
+  venue with its own markets, fees (reported ~0.07*P*(1-P) taker from Nov 2026) and
+  liquidity; reports conflict on whether it is available in Illinois. **All Polymarket
+  results are UNVERIFIED** until Polymarket US availability, fees and LoL liquidity are
+  confirmed from official pages.
+
+### Trial count (variants scored on the 2026 test window)
+- Win-model variants: 18 (elo, hybrid, gbm team-only, gbm+player, gbm monthly, hl365,
+  hl730, gbm2, gbmchamp, gbmlast, gbmT, gbmTlast, 6 static versions).
+- Betting evaluations: about 50 (5 leads x 2 venues for gbm; gbmlast, gbmTlast, meta
+  blend, gbmlastN, sum-to-1 blends; per-map 0h/6h; totals rolling + tight-spread under;
+  handicap; limit orders x ~4; early elo/hybrid backtests; 8 integrity rules).
+- Each rolling run also searches 9 thresholds x 2 scopes internally (fixed procedure).
+- With ~50 looks, a +7% result with a CI touching -3% is weak evidence. The 2027 season
+  is the real test; the CLV t-stat is the most trustworthy signal we have.

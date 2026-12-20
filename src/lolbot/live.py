@@ -37,7 +37,7 @@ from lolbot.features import team_form
 from lolbot.gbm import PARAMS, TRAIN_START, _params, _predict, feature_frame
 from lolbot.lineups import POS, _best_hybrid, lineup_features, player_states
 from lolbot.matching import norm, sim
-from lolbot.ratings import run_hybrid
+from lolbot.ratings import platt_fit, run_hybrid
 from lolbot.series_shape import VALID, fit as shape_fit, score_labels, score_probs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -144,7 +144,9 @@ def calibrators(source: str = "gbmlast") -> tuple[dict, dict]:
     for bo in (1, 3, 5):
         t = va[va["best_of"] == bo]
         if len(t) >= 200:
-            platt[bo] = LogisticRegression(alpha=1e-6).fit(L(t["p_series_raw"]).reshape(-1, 1), t["a_win"])
+            # Side-neutral: live "team_a" is an arbitrary order (game-1 sides are not known
+            # hours ahead), so no intercept. See ratings.platt_fit.
+            platt[bo] = platt_fit(t["p_series_raw"], t["a_win"], side_neutral=True)
     from lolbot.series_shape import _observed_index
     for bo in (3, 5):
         t = va[(va["best_of"] == bo) & va["p_game_a"].notna()]

@@ -206,19 +206,22 @@ def make_bets(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
               prob_col: str = "p_model") -> pd.DataFrame:
     """Every buyable side with its cost and our probability; edge = p - cost."""
     bets = []
+    has_mkt = "market" in rows.columns
     for r in rows.itertuples(index=False):
         p = getattr(r, prob_col)
+        m = r.market if has_mkt else None
         if r.venue.startswith("kalshi"):
             # Each Kalshi row is one buyable contract (a team's YES, or for totals the
             # YES or NO side) with its own cost.
-            bets.append((r.venue, r.series_id, r.start, r.league, p, r.buy_cost, r.won))
+            bets.append((r.venue, r.series_id, r.start, r.league, p, r.buy_cost, r.won, m, 0, r.p_mkt))
         else:
             # Polymarket: either outcome can be bought.
             c0 = r.p_mkt + poly_spread + poly_fee
             c1 = (1 - r.p_mkt) + poly_spread + poly_fee
-            bets.append((r.venue, r.series_id, r.start, r.league, p, c0, r.won))
-            bets.append((r.venue, r.series_id, r.start, r.league, 1 - p, c1, 1 - r.won))
-    b = pd.DataFrame(bets, columns=["venue", "series_id", "start", "league", "p", "cost", "won"])
+            bets.append((r.venue, r.series_id, r.start, r.league, p, c0, r.won, m, 0, r.p_mkt))
+            bets.append((r.venue, r.series_id, r.start, r.league, 1 - p, c1, 1 - r.won, m, 1, 1 - r.p_mkt))
+    b = pd.DataFrame(bets, columns=["venue", "series_id", "start", "league", "p", "cost", "won",
+                                    "market", "side", "mid"])
     b["edge"] = b["p"] - b["cost"]
     return b
 
@@ -294,10 +297,13 @@ def _blend(lr, d: pd.DataFrame) -> np.ndarray:
 
 def rolling_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
                    min_months: int = 3, min_bets: int = 40, kelly_frac: float = 0.25,
-                   kelly_cap: float = 0.05) -> pd.DataFrame:
+                   kelly_cap: float = 0.05, fit_blend=None, blend=None,
+                   verbose: bool = True) -> pd.DataFrame:
     """Monthly walk-forward: each month's blend, threshold and league filter are chosen
     from earlier months only; bets are placed only in that month."""
-    print("\n=== Rolling monthly walk-forward (all choices from earlier months only) ===")
+    fit_blend, blend = fit_blend or _fit_blend, blend or _blend
+    if verbose:
+        print("\n=== Rolling monthly walk-forward (all choices from earlier months only) ===")
     all_bets = []
     for venue, g in rows.groupby("venue"):
         g = g.copy()
@@ -309,9 +315,9 @@ def rolling_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
             hist, cur = g[g["month"] < mo], g[g["month"] == mo].copy()
             if hist["series_id"].nunique() < 150 or cur.empty:
                 continue
-            lr = _fit_blend(hist)
-            hist = hist.assign(p_blend=_blend(lr, hist))
-            cur["p_blend"] = _blend(lr, cur)
+            lr = fit_blend(hist)
+            hist = hist.assign(p_blend=blend(lr, hist))
+            cur["p_blend"] = blend(lr, cur)
             hb = make_bets(hist, poly_spread, poly_fee, "p_blend")
             hb["minor"] = ~hb["league"].isin(MAJOR_LEAGUES)
             best = None
@@ -333,6 +339,8 @@ def rolling_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
         print("not enough history")
         return pd.DataFrame()
     b = pd.concat(all_bets, ignore_index=True).sort_values("start")
+    if not verbose:
+        return b
     for venue, x in b.groupby("venue"):
         lo, hi = _roi_ci(x)
         print(f"\n{venue}: {len(x)} bets over {x['month'].nunique()} months, flat-stake ROI "
