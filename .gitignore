@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Logs
+logs/
+
+# Data: raw downloads are large (~100 MB/yr each, near GitHub's file limit) and re-downloadable
+data/oracles_elixir/
+*.part
+
+# Price snapshots grow ~10+ MB/day during the season; kept out of git by default
+data/prices/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db

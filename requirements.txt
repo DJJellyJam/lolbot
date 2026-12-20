@@ -1,0 +1,2 @@
+# The downloader and price logger use only the Python standard library.
+# Modeling packages (pandas, scikit-learn, ...) will be added later, after asking.

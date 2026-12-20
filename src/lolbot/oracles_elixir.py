@@ -1,0 +1,102 @@
+"""Download Oracle's Elixir yearly LoL esports match data (game-level CSVs).
+
+Oracle's Elixir publishes one CSV per year in a public Google Drive folder
+(linked from https://oracleselixir.com/tools/downloads). This script lists that
+folder, finds the requested years and downloads them to data/oracles_elixir/.
+
+Usage:
+    python -m lolbot.oracles_elixir                 # 2024 2025 2026
+    python -m lolbot.oracles_elixir 2026            # refresh only 2026
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+FOLDER_ID = "1gLSw0RLjBbtaNy0dgnGQDAZOHIgCe-HH"
+FOLDER_URL = f"https://drive.google.com/embeddedfolderview?id={FOLDER_ID}"
+DOWNLOAD_URL = "https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t"
+UA = {"User-Agent": "lolbot-research/0.1"}
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT_DIR = ROOT / "data" / "oracles_elixir"
+
+ENTRY_RE = re.compile(
+    r'href="https://drive\.google\.com/file/d/([\w-]+)/[^"]*"[^>]*>.*?'
+    r'<div class="flip-entry-title">([^<]+)</div>',
+    re.S,
+)
+
+
+def list_files() -> dict[str, str]:
+    """Return {filename: drive_file_id} for the public OE folder."""
+    req = urllib.request.Request(FOLDER_URL, headers=UA)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        page = r.read().decode("utf-8", "replace")
+    return {html.unescape(name).strip(): fid for fid, name in ENTRY_RE.findall(page)}
+
+
+def download(file_id: str, dest: Path) -> int:
+    """Stream a Drive file to dest (via a .part file). Returns bytes written."""
+    req = urllib.request.Request(DOWNLOAD_URL.format(id=file_id), headers=UA)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    total = 0
+    with urllib.request.urlopen(req, timeout=120) as r:
+        ctype = r.headers.get("Content-Type", "")
+        if "text/html" in ctype:
+            page = r.read(20000).decode("utf-8", "replace")
+            if "Quota exceeded" in page:
+                raise RuntimeError(
+                    "Google Drive download quota exceeded for this file (too many downloads "
+                    "recently). Retry later (can take up to 24h), or download it in a browser "
+                    f"from https://drive.google.com/file/d/{file_id}/view and save it to {dest}")
+            raise RuntimeError(f"Drive returned an HTML page instead of the file ({ctype})")
+        with open(tmp, "wb") as f:
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                total += len(chunk)
+                print(f"\r  {total / 1e6:8.1f} MB", end="", flush=True)
+    print()
+    with open(tmp, "rb") as f:
+        head = f.read(200).decode("utf-8", "replace")
+    if "gameid" not in head:
+        tmp.unlink()
+        raise RuntimeError(f"Downloaded file does not look like an OE CSV: {head[:80]!r}")
+    tmp.replace(dest)
+    return total
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("years", nargs="*", type=int, default=[2024, 2025, 2026])
+    args = ap.parse_args(argv)
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    files = list_files()
+    if not files:
+        print("Could not list the Oracle's Elixir Drive folder (layout may have changed).", file=sys.stderr)
+        return 1
+
+    failed = 0
+    for year in args.years:
+        name = f"{year}_LoL_esports_match_data_from_OraclesElixir.csv"
+        if name not in files:
+            print(f"{year}: not found in folder", file=sys.stderr)
+            failed += 1
+            continue
+        print(f"{year}: downloading {name}")
+        try:
+            n = download(files[name], OUT_DIR / name)
+            print(f"{year}: saved {n / 1e6:.1f} MB -> {OUT_DIR / name}")
+        except Exception as e:  # keep going with other years
+            print(f"{year}: FAILED: {e}", file=sys.stderr)
+            failed += 1
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
