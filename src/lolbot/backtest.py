@@ -1,0 +1,188 @@
+"""Backtest model probabilities against historical Kalshi / Polymarket prices.
+
+For every market matched to an OE series (lolbot.matching) in the test window:
+  * pre-match price = last price strictly before the OE series start (minus --lead),
+    and no older than --max-stale hours;
+  * Kalshi uses real yes bid/ask (buy at ask, plus Kalshi's taker fee);
+  * Polymarket history has only a mid/last price, so buying costs price + --poly-spread.
+
+Reports:
+  1. Accuracy of market vs model on the same series (log loss, Brier).
+  2. Whether the model adds information beyond the market: a logistic blend of
+     logit(market) and logit(model) fitted on the first half of the window and
+     scored on the second half.
+  3. A flat-stake betting simulation for several edge thresholds.
+
+This is research only: it never places orders.
+
+Usage:
+    python -m lolbot.backtest [--model elo] [--start 2026-01-01]
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import LogisticRegression
+
+from lolbot.evaluate import MAJOR_LEAGUES, scores
+
+ROOT = Path(__file__).resolve().parents[2]
+PROC = ROOT / "data" / "processed"
+MK = ROOT / "data" / "markets"
+
+KALSHI_FEE_RATE = 0.07  # taker fee = ceil_to_cent(0.07 * P * (1-P)) per $1 contract
+
+
+def kalshi_fee(p: np.ndarray) -> np.ndarray:
+    return np.ceil(KALSHI_FEE_RATE * p * (1 - p) * 100 - 1e-9) / 100
+
+
+def _logit(p):
+    p = np.clip(np.asarray(p, float), 1e-4, 1 - 1e-4)
+    return np.log(p / (1 - p))
+
+
+def load_model(model: str) -> pd.DataFrame:
+    if model == "elo":
+        sp = pd.read_parquet(PROC / "elo_series_preds.parquet")
+        return sp[["series_id", "start", "league", "best_of", "team_a", "a_win", "p_series_a"]]
+    path = PROC / f"{model}_series_preds.parquet"
+    sp = pd.read_parquet(path)
+    return sp[["series_id", "start", "league", "best_of", "team_a", "a_win", "p_series_a"]]
+
+
+def last_before(prices: pd.DataFrame, key: str, cutoffs: pd.DataFrame, max_stale: pd.Timedelta) -> pd.DataFrame:
+    """For each (key, cutoff) row, the last price row with ts < cutoff."""
+    p = prices.sort_values("ts")
+    c = cutoffs.sort_values("cutoff")
+    m = pd.merge_asof(c, p, left_on="cutoff", right_on="ts", by=key,
+                      direction="backward", allow_exact_matches=False)
+    m["stale_h"] = (m["cutoff"] - m["ts"]).dt.total_seconds() / 3600
+    return m[m["stale_h"] <= max_stale.total_seconds() / 3600]
+
+
+def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: float) -> pd.DataFrame:
+    mt = pd.read_parquet(MK / "matched.parquet")
+    mt = mt[mt["series_id"].notna() & ~mt["ambiguous"].fillna(True).astype(bool)]
+    mt = mt.merge(model, on="series_id", how="inner")
+    mt = mt[mt["start"] >= pd.Timestamp(start, tz="UTC")]
+    mt["p_model"] = np.where(mt["x_is_a"].astype(bool), mt["p_series_a"], 1 - mt["p_series_a"])
+    mt["won"] = np.where(mt["x_is_a"].astype(bool), mt["a_win"], 1 - mt["a_win"])
+    mt["cutoff"] = mt["start"] - pd.Timedelta(hours=lead_h)
+    stale = pd.Timedelta(hours=max_stale_h)
+    out = []
+
+    k = mt[mt["venue"] == "kalshi"]
+    if len(k) and (MK / "kalshi_candles.parquet").exists():
+        c = pd.read_parquet(MK / "kalshi_candles.parquet").rename(columns={"ticker": "market"})
+        c = c[c["bid"].notna() & c["ask"].notna() & (c["ask"] > 0) & (c["bid"] < 1)]
+        kp = last_before(c[["market", "ts", "bid", "ask"]], "market", k, stale)
+        kp["p_mkt"] = (kp["bid"] + kp["ask"]) / 2
+        kp["buy_cost"] = kp["ask"] + kalshi_fee(kp["ask"].values)
+        kp["spread"] = kp["ask"] - kp["bid"]
+        out.append(kp)
+
+    p = mt[mt["venue"] == "polymarket"]
+    if len(p) and (MK / "poly_prices.parquet").exists():
+        pr = pd.read_parquet(MK / "poly_prices.parquet").rename(columns={"market_id": "market"})
+        pr["market"] = pr["market"].astype(str)
+        pp = last_before(pr[["market", "ts", "price_0"]].dropna(), "market", p, stale)
+        pp["p_mkt"] = pp["price_0"]
+        pp["bid"], pp["ask"], pp["spread"] = np.nan, np.nan, np.nan
+        out.append(pp)
+    if not out:
+        return pd.DataFrame()
+    rows = pd.concat(out, ignore_index=True)
+    rows = rows[(rows["p_mkt"] > 0.01) & (rows["p_mkt"] < 0.99)]
+    return rows
+
+
+def accuracy_report(rows: pd.DataFrame) -> None:
+    for venue, g in rows.groupby("venue"):
+        # One row per series per venue for scoring (Kalshi lists both teams).
+        g1 = g.sort_values("x_is_a", ascending=False).drop_duplicates("series_id")
+        print(f"\n--- {venue}: {len(g1)} series with a pre-match price "
+              f"(median staleness {g1['stale_h'].median():.2f}h) ---")
+        print("  market ", scores(g1["won"], g1["p_mkt"]))
+        print("  model  ", scores(g1["won"], g1["p_model"]))
+        maj = g1[g1["league"].isin(MAJOR_LEAGUES)]
+        if len(maj) > 30:
+            print("  major leagues: market", scores(maj["won"], maj["p_mkt"]))
+            print("                 model ", scores(maj["won"], maj["p_model"]))
+        # Does the model add information? Fit blend on first half, score on second.
+        g1 = g1.sort_values("start")
+        half = len(g1) // 2
+        if half > 50:
+            tr, te = g1.iloc[:half], g1.iloc[half:]
+            X = lambda d: np.c_[_logit(d["p_mkt"]), _logit(d["p_model"])]
+            lr = LogisticRegression(alpha=1e-6).fit(X(tr), tr["won"])
+            pb = lr.predict_proba(X(te))[:, 1]
+            print(f"  blend fit on 1st half: weights market={lr.coef_[0][0]:.2f} model={lr.coef_[0][1]:.2f}")
+            print("  2nd half market ", scores(te["won"], te["p_mkt"]))
+            print("  2nd half blend  ", scores(te["won"], pb))
+
+
+def betting_report(rows: pd.DataFrame, poly_spread: float, poly_fee: float) -> None:
+    print("\n=== Flat-stake betting simulation (1 contract = $1 payout per bet) ===")
+    print("Kalshi: buy at ask + fee. Polymarket: buy at price + "
+          f"{poly_spread:.3f} (assumed half-spread) + {poly_fee:.3f} fee.")
+    bets = []
+    for r in rows.itertuples(index=False):
+        if r.venue == "kalshi":
+            # Each Kalshi market is one team's YES; its sibling covers the other team.
+            cost, p_model, won = r.buy_cost, r.p_model, r.won
+            bets.append((r.venue, r.series_id, r.start, r.league, p_model, cost, won))
+        else:
+            # Polymarket: either outcome can be bought.
+            c0 = r.p_mkt + poly_spread + poly_fee
+            c1 = (1 - r.p_mkt) + poly_spread + poly_fee
+            bets.append((r.venue, r.series_id, r.start, r.league, r.p_model, c0, r.won))
+            bets.append((r.venue, r.series_id, r.start, r.league, 1 - r.p_model, c1, 1 - r.won))
+    b = pd.DataFrame(bets, columns=["venue", "series_id", "start", "league", "p", "cost", "won"])
+    b["edge"] = b["p"] - b["cost"]
+    for venue, g in b.groupby("venue"):
+        print(f"\n{venue}:")
+        print(f"  {'edge>=':>7} {'bets':>6} {'win%':>6} {'avg cost':>9} {'profit':>8} {'ROI':>7} {'ROI 1st half':>13} {'ROI 2nd half':>13}")
+        mid = g["start"].sort_values().iloc[len(g) // 2] if len(g) else None
+        for th in (0.0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.15):
+            x = g[g["edge"] >= th].sort_values("edge", ascending=False).drop_duplicates("series_id")
+            if not len(x):
+                continue
+            prof = (x["won"] - x["cost"]).sum()
+            roi = prof / x["cost"].sum()
+            h1, h2 = x[x["start"] < mid], x[x["start"] >= mid]
+            r1 = (h1["won"] - h1["cost"]).sum() / h1["cost"].sum() if len(h1) else float("nan")
+            r2 = (h2["won"] - h2["cost"]).sum() / h2["cost"].sum() if len(h2) else float("nan")
+            print(f"  {th:>7.2f} {len(x):>6} {x['won'].mean():>6.1%} {x['cost'].mean():>9.3f} "
+                  f"{prof:>8.1f} {roi:>7.1%} {r1:>13.1%} {r2:>13.1%}")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", default="elo")
+    ap.add_argument("--start", default="2026-01-01")
+    ap.add_argument("--lead", type=float, default=0.0, help="hours before OE start to take the price")
+    ap.add_argument("--max-stale", type=float, default=6.0, help="max age of the price, hours")
+    ap.add_argument("--poly-spread", type=float, default=0.01)
+    ap.add_argument("--poly-fee", type=float, default=0.0)
+    a = ap.parse_args(argv)
+
+    rows = build_rows(load_model(a.model), a.start, a.lead, a.max_stale)
+    if rows.empty:
+        print("No priced, matched markets yet (run lolbot.market_history and lolbot.matching).")
+        return 1
+    print(f"model={a.model}  window {a.start}+  priced market rows: {len(rows)} "
+          f"({rows.groupby('venue').size().to_dict()})")
+    accuracy_report(rows)
+    betting_report(rows, a.poly_spread, a.poly_fee)
+    rows.to_parquet(PROC / f"backtest_rows_{a.model}.parquet", index=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

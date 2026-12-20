@@ -131,6 +131,14 @@ def kalshi_backfill(series: str, limit: int | None) -> None:
             print(f"  {i}/{len(todo)}")
 
 
+def _read_cache(path: Path):
+    """Cached JSON, or None if missing / unreadable (e.g. being written right now)."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def _f(x):
     try:
         return None if x in (None, "") else float(x)
@@ -151,15 +159,16 @@ def kalshi_build() -> None:
                 "occurrence": m.get("occurrence_datetime") or m.get("expected_expiration_time"),
                 "volume": _f(m.get("volume_fp")), "rules": m.get("rules_primary"),
             })
-            cp = _cache_path("kalshi", m["ticker"])
-            if not cp.exists():
-                continue
-            for c in (json.loads(cp.read_text(encoding="utf-8")) or {}).get("candlesticks", []):
+            cached = _read_cache(_cache_path("kalshi", m["ticker"]))
+            for c in (cached or {}).get("candlesticks", []):
                 bid, ask, px = c.get("yes_bid") or {}, c.get("yes_ask") or {}, c.get("price") or {}
+                # Live candles use *_dollars / volume_fp; archived (/historical) ones use
+                # close / volume. Accept both.
+                close = lambda d: _f(d.get("close_dollars", d.get("close")))
                 crows.append({
                     "ticker": m["ticker"], "ts": c.get("end_period_ts"),
-                    "bid": _f(bid.get("close_dollars")), "ask": _f(ask.get("close_dollars")),
-                    "last": _f(px.get("close_dollars")), "volume": _f(c.get("volume_fp")),
+                    "bid": close(bid), "ask": close(ask), "last": close(px),
+                    "volume": _f(c.get("volume_fp", c.get("volume"))),
                 })
     if not mrows:
         print("kalshi: nothing cached yet")
@@ -282,9 +291,9 @@ def poly_build() -> None:
                                                 "created", "closed_time")},
                       "team_0": outs[0] if outs else None, "team_1": outs[1] if len(outs) > 1 else None,
                       "final_0": final[0] if final else None, "volume": _f(m.get("volume"))})
-        cp = _cache_path("poly", str(m["market_id"]))
-        if cp.exists():
-            for pt in json.loads(cp.read_text(encoding="utf-8")):
+        cached = _read_cache(_cache_path("poly", str(m["market_id"])))
+        if cached:
+            for pt in cached:
                 if not pt.get("resolution_seconds"):
                     continue  # resolution 0 = settlement value, not a tradable price
                 prows.append({"market_id": m["market_id"], "ts": pt.get("timestamp"),
