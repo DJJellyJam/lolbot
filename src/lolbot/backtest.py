@@ -208,8 +208,9 @@ def make_bets(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
     bets = []
     for r in rows.itertuples(index=False):
         p = getattr(r, prob_col)
-        if r.venue in ("kalshi", "kalshi_map"):
-            # Each Kalshi market is one team's YES; its sibling covers the other team.
+        if r.venue.startswith("kalshi"):
+            # Each Kalshi row is one buyable contract (a team's YES, or for totals the
+            # YES or NO side) with its own cost.
             bets.append((r.venue, r.series_id, r.start, r.league, p, r.buy_cost, r.won))
         else:
             # Polymarket: either outcome can be bought.
