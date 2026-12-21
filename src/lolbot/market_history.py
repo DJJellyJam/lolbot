@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import re
 import sys
@@ -63,7 +64,7 @@ def get(url: str, params: dict | None = None, retries: int = 4):
                 time.sleep(2 ** attempt * 2)
                 continue
             raise RuntimeError(f"HTTP {e.code} for {url}: {e.read()[:200]!r}")
-        except (urllib.error.URLError, TimeoutError) as e:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
             if attempt < retries:
                 time.sleep(2 ** attempt * 2)
                 continue

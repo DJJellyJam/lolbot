@@ -449,3 +449,24 @@ logit(pre-draft p, actual lineup) + draft diffs; 18,105 games 2024-25, 9,992 in 
 Keep only champion patch strength (all-together does not beat it and calibrates worse).
 Player proficiency on the picked champion adds nothing beyond the pre-draft pool features.
 The post-draft gain is small: log loss 0.6068 -> 0.6056 per game.
+
+### H14 draft-window pricing (`lolbot.draft_window`, Kalshi KXLOLMAP 1-minute candles, 2026)
+Backfill complete: 645,210 1-minute candles for 9,846 map markets; 3,778 maps with prices
+15 min before and 1 min before the OE game start (t0).
+- Prices do move in the draft: mean |move| t0-15 -> t0-1 is 0.020 vs 0.011 in a quiet
+  window (t0-45 -> t0-30); t0-1 -> t0+3 is 0.035.
+- Map-level log loss: price at lock 0.6078, price at t0-15 0.6092, post-draft model 0.6178,
+  pre-draft model 0.6198. The market at lock beats the model by 0.010 per map.
+- The model still has information: it predicts the move across the draft (coef 0.022, t 3.7)
+  and after lock (logit(mid t0+3) ~ 0.948 lock + 0.058 model, t 7.9). Walk-forward blend
+  (monthly logistic, coefs about 0.74 price + 0.31 model): log loss 0.6007 vs lock 0.6015.
+- Taker at the lock ask, fee included, one bet per map, series-clustered bootstrap 95% CI:
+| edge source | >=0.02 | >=0.04 | >=0.06 | >=0.08 |
+|---|---|---|---|---|
+| post-draft model | +0.1% [-4.1, +4.2] (1780) | +1.4% [-3.8, +6.2] | +2.8% [-3.4, +8.7] | +5.1% [-2.5, +12.7] (690) |
+| pre-draft model | -3.1% [-7.4, +1.1] | -0.6% | +3.0% | +3.9% [-3.6, +11.1] |
+| walk-forward blend | +7.3% [-0.2, +15.4] (526) | +7.8% [-5.2, +19.9] (263) | +5.2% (137) | +7.8% (69) |
+  Model-edge ROI comes from the first half of 2026 (H1 +6.5 to +11.3%, H2 about 0%).
+**Decision: H14 not adopted.** No threshold is significant; the draft adds little over the
+pre-draft model for betting (same ROI pattern). The blend at 2c is the only candidate worth
+paper-tracking. Trial count: +12 market looks (3 edge sources x 4 thresholds), about 92 in all.
