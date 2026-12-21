@@ -240,7 +240,222 @@ def coach_features(games: pd.DataFrame) -> pd.DataFrame:
     return _pivot(t, ["coach_new60", "head_coach_new60"])
 
 
-BUILDERS = {"patch": patch_features, "schedule": schedule_features, "side": side_features, "movers": mover_features,
+def league_offsets(games: pd.DataFrame, lam: float = 5.0, halflife_days: float = 730.0) -> dict:
+    """H17: month -> {league: offset (logit units)} fitted on international games BEFORE that
+    month: blue_win ~ b*diff_rating + side + tier[home league] + league[home league] (league
+    terms ridge-penalised, tier terms nearly free). A team's home league = its most frequent
+    domestic league over the previous 365 days."""
+    from lolbot.gbm import INTERNATIONAL as INTL
+    gf = pd.read_parquet(PROC / "game_features.parquet", columns=["gameid", "diff_rating"])
+    g = games.merge(gf, on="gameid").sort_values("date")
+    long = pd.concat([g[["date", "league", "blue_key"]].rename(columns={"blue_key": "team"}),
+                      g[["date", "league", "red_key"]].rename(columns={"red_key": "team"})])
+    dom = long[~long["league"].isin(INTL)].sort_values("date")
+    intl = g[g["league"].isin(INTL)].copy()
+
+    def home(team, t):
+        d = dom[(dom["team"] == team) & (dom["date"] < t) & (dom["date"] >= t - pd.Timedelta(days=365))]
+        return d["league"].mode().iloc[0] if len(d) else None
+    cache = {}
+    hb, hr = [], []
+    for r in intl.itertuples(index=False):
+        k1, k2 = (r.blue_key, r.date.to_period("M")), (r.red_key, r.date.to_period("M"))
+        for k, lst in ((k1, hb), (k2, hr)):
+            if k not in cache:
+                cache[k] = home(k[0], r.date)
+            lst.append(cache[k])
+    intl["hb"], intl["hr"] = hb, hr
+    intl = intl.dropna(subset=["hb", "hr", "blue_win", "diff_rating"])
+    intl = intl[intl["hb"] != intl["hr"]]
+    leagues = sorted(set(intl["hb"]) | set(intl["hr"]) | set(dom["league"].unique()))
+    tiers = sorted(set(TIER.get(l, 4) for l in leagues))
+    li, ti = {l: i for i, l in enumerate(leagues)}, {t: i for i, t in enumerate(tiers)}
+    nL, nT = len(leagues), len(tiers)
+    out = {}
+    months = pd.period_range(games["date"].min().to_period("M"), games["date"].max().to_period("M"), freq="M")
+    for mo in months:
+        d = intl[intl["date"] < mo.start_time.tz_localize("UTC")]
+        if len(d) < 200:
+            continue
+        n = len(d)
+        X = np.zeros((n, 2 + nT + nL))
+        X[:, 0] = d["diff_rating"].to_numpy() / 100.0
+        X[:, 1] = 1.0
+        for j, (a, b) in enumerate(zip(d["hb"], d["hr"])):
+            X[j, 2 + ti[TIER.get(a, 4)]] += 1; X[j, 2 + ti[TIER.get(b, 4)]] -= 1
+            X[j, 2 + nT + li[a]] += 1; X[j, 2 + nT + li[b]] -= 1
+        age = (mo.start_time.tz_localize("UTC") - d["date"]).dt.days.to_numpy()
+        sw = 0.5 ** (age / halflife_days)
+        y = d["blue_win"].to_numpy(float)
+        pen = np.r_[0.0, 0.0, np.full(nT, 0.1), np.full(nL, lam)]
+        w = np.zeros(X.shape[1])
+        for _ in range(25):
+            p = 1 / (1 + np.exp(-X @ w))
+            H = X.T @ (X * (sw * p * (1 - p))[:, None]) + np.diag(pen) + 1e-6 * np.eye(len(w))
+            w += np.linalg.solve(H, X.T @ (sw * (y - p)) - pen * w)
+        off = {l: w[2 + ti[TIER.get(l, 4)]] + w[2 + nT + li[l]] for l in leagues}
+        base = np.mean(list(off.values()))
+        out[mo] = {l: v - base for l, v in off.items()}
+    last = out[max(out)]
+    top = sorted(last.items(), key=lambda kv: -kv[1])
+    print("league offsets (latest month, logit units, top/bottom 6):", [(l, round(v, 2)) for l, v in top[:6]],
+          [(l, round(v, 2)) for l, v in top[-6:]])
+    return out
+
+
+def xfer_sums(targets: pd.DataFrame, pg: pd.DataFrame, offs: dict) -> pd.DataFrame:
+    """Per game: sum over each side's movers of (origin offset - new league offset) x
+    (1 - games here / MOVER_GAMES); diff blue - red. Same mover logic as mover_counts."""
+    from lolbot.gbm import INTERNATIONAL as INTL
+    dom = pg[~pg["league"].isin(INTL)][["player_key", "date", "league"]].sort_values("date").copy()
+    dom["prev_league"] = dom.groupby("player_key")["league"].shift(1)
+    dom["moved"] = dom["prev_league"].notna() & (dom["prev_league"] != dom["league"])
+    dom["move_id"] = dom.groupby("player_key")["moved"].cumsum()
+    dom["n_here"] = dom.groupby(["player_key", "move_id"]).cumcount() + 1
+    dom["from_league"] = dom.groupby(["player_key", "move_id"])["prev_league"].transform("first")
+    t = targets.dropna(subset=["player_key"]).sort_values("date")
+    m = pd.merge_asof(t, dom.rename(columns={"league": "last_league"})[
+        ["player_key", "date", "last_league", "n_here", "from_league"]].sort_values("date"),
+        on="date", by="player_key", direction="backward", allow_exact_matches=False)
+    moving_now = m["last_league"].notna() & (m["last_league"] != m["league"])
+    recent = (m["last_league"] == m["league"]) & m["from_league"].notna() & (m["n_here"] < MOVER_GAMES)
+    origin = np.where(moving_now, m["last_league"], np.where(recent, m["from_league"], None))
+    n_here = np.where(moving_now, 0, m["n_here"].fillna(0))
+    fade = np.clip(1 - n_here / MOVER_GAMES, 0, 1)
+    mo = m["date"].dt.tz_convert(None).dt.to_period("M")
+    months = sorted(offs)
+    val = np.zeros(len(m))
+    for i, (o, lg, p, mv) in enumerate(zip(origin, m["league"], mo, (moving_now | recent) & ~m["league"].isin(INTL))):
+        if not mv or o is None:
+            continue
+        k = p if p in offs else max([x for x in months if x <= p], default=None)
+        if k is None:
+            continue
+        val[i] = (offs[k].get(o, 0.0) - offs[k].get(lg, 0.0)) * fade[i]
+    m["xfer"] = val
+    c = m.groupby(["gameid", "side"])["xfer"].sum()
+    b = c.xs("Blue", level="side")
+    r = c.xs("Red", level="side").reindex(b.index).fillna(0)
+    return pd.DataFrame({"gameid": b.index, "diff_xfer": (b - r).to_numpy()})
+
+
+def xfer_features(games: pd.DataFrame) -> pd.DataFrame:
+    """H17: league-strength scale for transfers. Actual lineups for every game; previous /
+    roster-adjusted lineups for series first games (extra_features_xfer_<kind>)."""
+    from lolbot.lineups import POS, last_lineups, roster_adjusted
+    offs = league_offsets(games)
+    pg = pd.read_parquet(PROC / "player_games.parquet", columns=["player_key", "date", "league", "team_key"])
+    long = []
+    for side, s in (("Blue", "blue"), ("Red", "red")):
+        x = games[["gameid", "date", "league"] + [f"{s}_{p}" for p in POS]].melt(
+            id_vars=["gameid", "date", "league"], value_name="player_key").drop(columns="variable")
+        long.append(x.assign(side=side))
+    actual = xfer_sums(pd.concat(long), pg, offs)
+    first = games.sort_values(["date", "game"]).drop_duplicates("series_id")
+    is_first = games["gameid"].isin(set(first["gameid"]))
+    lg = games.set_index("gameid")["league"]
+    last = last_lineups(games, is_first)
+    for kind in ("last", "roster"):
+        tl = last
+        if kind == "roster":
+            tl = roster_adjusted(last, pd.read_parquet(PROC.parent / "leaguepedia" / "roster_changes.parquet"),
+                                 pd.read_parquet(PROC / "player_games.parquet"), 6.0)
+        tl = tl.assign(league=tl["gameid"].map(lg))
+        alt = xfer_sums(tl[["gameid", "side", "date", "league", "player_key"]], pg, offs)
+        full = actual.set_index("gameid")
+        full.loc[alt["gameid"].to_numpy(), "diff_xfer"] = alt["diff_xfer"].to_numpy()
+        full.reset_index().to_parquet(PROC / f"extra_features_xfer_{kind}.parquet", index=False)
+        print(f"xfer ({kind} lineups for series first games): written")
+    return actual
+
+
+FORM_COLS = ["winrate", "gd10", "gd15", "xpd15", "csd15", "gd20", "fb", "fd", "fh", "ft", "fbaron",
+             "drag_share", "baron_share", "tower_diff", "kpm", "dpm_deaths", "minutes", "vspm", "wcpm",
+             "dmg_pm", "gpm", "cspm"]
+
+
+def _form_share(pg: pd.DataFrame) -> dict:
+    """team -> DataFrame (index gameid, columns player_key): each player's recency-weighted
+    share of the team's PREVIOUS games (same halflife as team form), 0 if never played."""
+    from lolbot.features import HALFLIFE
+    out = {}
+    for team, d in pg[["team_key", "gameid", "date", "player_key"]].dropna().groupby("team_key", sort=False):
+        order = d.drop_duplicates("gameid").sort_values(["date", "gameid"])["gameid"]
+        ind = (d.assign(v=1.0).pivot_table(index="gameid", columns="player_key", values="v", aggfunc="max")
+               .reindex(order).fillna(0.0))
+        out[team] = ind.shift(1).ewm(halflife=HALFLIFE, ignore_na=True).mean().fillna(0.0)
+    return out
+
+
+def _overlap(lineups: pd.DataFrame, share: dict) -> pd.Series:
+    """lineups: gameid, side, team_key, player_key (long). Sum of the players' form shares."""
+    vals = []
+    for r in lineups.itertuples(index=False):
+        s = share.get(r.team_key)
+        v = 0.0
+        if s is not None and r.gameid in s.index and r.player_key in s.columns:
+            v = float(s.at[r.gameid, r.player_key])
+        vals.append(v)
+    return lineups.assign(v=vals).groupby(["gameid", "side"])["v"].sum()
+
+
+def formdecay_features(games: pd.DataFrame) -> pd.DataFrame:
+    """H15: team-form differences with each team's form shrunk toward a running league mean
+    by (form overlap / 5), form overlap = sum over the lineup of each player's recency-
+    weighted share of the team's previous games. Actual lineups for every game; previous /
+    roster-adjusted lineups for series first games (extra_features_formdecay_<kind>)."""
+    from lolbot.lineups import POS, last_lineups, roster_adjusted
+    gf = pd.read_parquet(PROC / "game_features.parquet",
+                         columns=["gameid", "date", "league"] + [f"{s}_{c}" for s in ("blue", "red") for c in FORM_COLS])
+    gf = gf.sort_values(["date", "gameid"]).reset_index(drop=True)
+    # running league mean of team-form values, from earlier games only (ewm over team-games)
+    long = pd.concat([gf[["gameid", "date", "league"]].assign(**{c: gf[f"{s}_{c}"] for c in FORM_COLS})
+                      for s in ("blue", "red")]).sort_values(["date", "gameid"], kind="stable")
+    mu = (long.groupby("league", sort=False)[FORM_COLS].transform(lambda x: x.shift(1).ewm(halflife=500, ignore_na=True).mean()))
+    mu["gameid"] = long["gameid"].to_numpy()
+    mu = mu.groupby("gameid")[FORM_COLS].first().reindex(gf["gameid"])
+    pg = pd.read_parquet(PROC / "player_games.parquet", columns=["team_key", "gameid", "date", "player_key", "side"])
+    share = _form_share(pg)
+    team_of = {(g, s): t for g, s, t in zip(games["gameid"], ["Blue"] * len(games), games["blue_key"])}
+    team_of.update({(g, "Red"): t for g, t in zip(games["gameid"], games["red_key"])})
+
+    def build(ov: pd.Series, ids=None) -> pd.DataFrame:
+        x = gf if ids is None else gf[gf["gameid"].isin(ids)]
+        m = mu.loc[x["gameid"]].to_numpy()
+        ob = np.array([ov.get((g, "Blue"), np.nan) for g in x["gameid"]]) / 5.0
+        orr = np.array([ov.get((g, "Red"), np.nan) for g in x["gameid"]]) / 5.0
+        ob, orr = np.clip(np.nan_to_num(ob, nan=1.0), 0, 1), np.clip(np.nan_to_num(orr, nan=1.0), 0, 1)
+        out = pd.DataFrame({"gameid": x["gameid"].to_numpy()})
+        for j, c in enumerate(FORM_COLS):
+            b = x[f"blue_{c}"].to_numpy() - m[:, j]
+            r = x[f"red_{c}"].to_numpy() - m[:, j]
+            out[f"diff_{c}"] = np.nan_to_num(b, nan=0.0) * ob - np.nan_to_num(r, nan=0.0) * orr
+            out.loc[np.isnan(b) & np.isnan(r), f"diff_{c}"] = np.nan
+        out["diff_form_overlap"] = (ob - orr) * 5
+        return out
+
+    act = pg.assign(team_key=pg["team_key"])[["gameid", "side", "team_key", "player_key"]]
+    actual = build(_overlap(act, share))
+    print(f"formdecay: actual-lineup form overlap: mean {actual['diff_form_overlap'].abs().mean():.3f} (abs diff)")
+    first = games.sort_values(["date", "game"]).drop_duplicates("series_id")
+    is_first = games["gameid"].isin(set(first["gameid"]))
+    last = last_lineups(games, is_first)
+    for kind in ("last", "roster"):
+        tl = last
+        if kind == "roster":
+            tl = roster_adjusted(last, pd.read_parquet(PROC.parent / "leaguepedia" / "roster_changes.parquet"),
+                                 pd.read_parquet(PROC / "player_games.parquet"), 6.0)
+        tl = tl[tl["player_key"].notna()].copy()
+        tl["team_key"] = [team_of.get((g, s)) for g, s in zip(tl["gameid"], tl["side"])]
+        alt = build(_overlap(tl[["gameid", "side", "team_key", "player_key"]], share), set(tl["gameid"]))
+        full = actual.set_index("gameid")
+        full.loc[alt["gameid"].to_numpy(), alt.columns[1:]] = alt.set_index("gameid").to_numpy()
+        full.reset_index().to_parquet(PROC / f"extra_features_formdecay_{kind}.parquet", index=False)
+        print(f"formdecay ({kind} lineups, {len(alt):,} series first games): written")
+    return actual
+
+
+BUILDERS = {"xfer": xfer_features, "formdecay": formdecay_features, "patch": patch_features, "schedule": schedule_features, "side": side_features, "movers": mover_features,
             "sidegn": side_gn_features, "coach": coach_features}
 
 

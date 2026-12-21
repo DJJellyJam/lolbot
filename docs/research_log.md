@@ -608,3 +608,50 @@ schedule (`is_playoff_stage`; matches OE's flag on 92.6% of 4,041 matched series
 Dec 2025, misses mostly OE's own inconsistencies, e.g. LJL weekly series flagged playoffs,
 EMEA Masters knockouts not). Replay `--simulate 2026-08-14` runs clean.
 Trial count: +about 40 diagnostic looks (A1-A5), about 150 in all. None chose a rule.
+
+### H15 roster-overlap decay (`extra_features formdecay`, `gbm --name trfd --alt last --alt roster --extra patch --extra formdecay`)
+Form overlap = sum over the lineup of each player's recency-weighted share (halflife 8
+games, as team form) of the team's previous games; the 22 team-form differences are
+rebuilt with each side shrunk toward a running league mean by overlap/5, and the overlap
+difference is added as an input. Assumed lineups (previous / roster-adjusted) for series
+first games. Paired vs `trpr` on 2024-25 (11,010 series):
+| lineups | series log loss | diff (SE, t) | ECE (base) | games 2+ |
+|---|---|---|---|---|
+| roster | 0.5722 | +0.00117 (0.00033, t +3.5) | 0.0214 (0.0210) | +0.00005 |
+| previous | 0.5757 | +0.00099 (0.00032, t +3.1) | 0.0218 (0.0216) | +0.00005 |
+Season openers (roster lineups; diff vs trprroster): 2024 +0.0021 (0.0012, n 1,018),
+2025 -0.0000 (0.0015, n 797), 2026 +0.0004 (0.0013, n 829); rest of season +0.0008 to
++0.0015. **Dropped**, openers included, so the season-opener guard stays. Reading: team form
+is not only the players' (org, coaching, style persist), and the player-form features already
+carry who moved; shrinking throws away information.
+
+### Lineup speed (web research, 2026-12-21; to verify by logging in January)
+- LCK: lineups "not typically confirmed until about 1 hour before" (fantasy-sports site
+  observation, rotogrinders); teams sometimes announce changes hours ahead via statements
+  (T1 2025). Inven Global reports announced starters per match.
+- LPL: media lineup posts (17173, from the official announcement) appear on match day
+  around 10:00 China time for 17:00 / 19:00 matches, i.e. about 7-9h before start: earlier
+  than our 6h bet. This is the most promising early source.
+- LEC / LCS: no documented timing found; official X accounts post lineups, but X has no
+  keyless API.
+- lolesports.com (Riot's esports API) needs a shared x-api-key header, so it is out under
+  the no-key rule. Rotowire has a public "expected and starting lineups" page for LPL/LCK/
+  LEC/LCS; whether automated reading is allowed has to be checked before use.
+- Leaguepedia publishes lineups only after games (ScoreboardPlayers); no pre-match field.
+- Plan (no code yet): in January, log when lineups first appear (17173 / LPL posts,
+  Rotowire) against the Kalshi price path, before building anything on them.
+Sources: rotogrinders.com LCK lineups article; invenglobal.com/articles/21528;
+news.17173.com 2026 LPL lineup posts; sheepesports.com (T1 Smash start); rotowire.com/esports.
+
+### H18 market efficiency by league (`lolbot.mkt_eff`, Kalshi 6h, adopted model)
+e_L = shrunk (K = 200 series) mean of (market - model) series log loss in league L over
+earlier months only (history from Oct 2025); used as interactions with logit(market) and
+logit(model) in the no-intercept blend, refitted monthly on earlier months.
+- Stability: 10 leagues with >= 40 series in both halves of 2026; corr(H1, H2) of the
+  per-league difference +0.15. The market beats the model in most leagues in both halves
+  (LCK -0.029/-0.039, LEC -0.025/-0.028, EM -0.030/-0.014); the model's best leagues flip
+  (PRM +0.022 -> -0.033, LFL +0.005 -> -0.022). Not stable.
+- Out of sample, 2,155 series: base blend 0.5515 (ECE 0.0349) vs with league efficiency
+  0.5517 (0.0350). Rolling bets: 287 bets +8.3% [+1.1, +15.8], CLV t 3.20 vs 293 bets
+  +8.4% [+1.3, +15.1], CLV t 3.23.
+**Dropped.** The per-league signal is mostly noise at this sample size.

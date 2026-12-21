@@ -167,10 +167,11 @@ def main(argv=None) -> int:
                     help="recency weighting half-life in days (0 = all games weigh the same)")
     ap.add_argument("--name", default="gbm", help="output model name (walk-forward variant)")
     ap.add_argument("--tune", action="store_true", help="hyperparameter search on validation only")
-    ap.add_argument("--alt", action="append", choices=["last", "roster"], default=[],
+    ap.add_argument("--alt", action="append", default=[],
                     help="also predict each series' first game from an assumed lineup (lolbot.lineups): "
                          "'last' = each team's previous lineup, 'roster' = that plus Leaguepedia roster "
-                         "moves; saved as <name>last / <name>roster. Repeatable.")
+                         "moves; saved as <name>last / <name>roster. Any other kind reads "
+                         "game_features_<kind>lineup.parquet (e.g. lolbot.rotation swaps). Repeatable.")
     ap.add_argument("--lastlineup", action="store_true", help="same as --alt last")
     ap.add_argument("--train-on", choices=["actual", "last", "roster"], default="actual",
                     help="features the model is TRAINED on for series first games: actual lineups "
