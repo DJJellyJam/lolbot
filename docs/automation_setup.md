@@ -1,0 +1,134 @@
+# lolbot: one-time setup for automated data
+
+Written 2026-12-21. Everything here is **read-only data access** set up by you, under the
+ground-rule change of 2026-12-21. No betting or trading account is involved. The secrets
+go in `%USERPROFILE%\.lolbot\` (for example `C:\Users\<you>\.lolbot\`), which is outside the repo
+and never committed.
+
+Create that folder once in PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.lolbot"
+```
+
+## 1. Google Drive API for Oracle's Elixir (about 10 minutes)
+
+The public download link for the OE files often fails with "Quota exceeded". Downloading
+through the Drive API with your own Google account usually avoids this. lolbot uses only
+Python's standard library for this, so there is nothing to install. It asks for one scope:
+`drive.readonly`.
+
+1. Open https://console.cloud.google.com/ and sign in with your Google account.
+2. **Create a project:** use the project picker at the top, then **New project**. Name it
+   `lolbot` and click **Create**, then select it.
+3. **Enable the Drive API:** go to **APIs & Services → Library**, search for "Google Drive
+   API", open it and click **Enable**.
+4. **OAuth consent screen:** go to **APIs & Services → OAuth consent screen**. In newer
+   consoles this is called **Google Auth Platform**; click **Get started**.
+   - App name: `lolbot`. User support email: your address.
+   - Audience: **External**. This is the only choice for a personal Gmail account.
+   - Contact email: your address. Accept the policy and click **Create**.
+5. **Scope:** go to **Data Access → Add or remove scopes**. Tick
+   `https://www.googleapis.com/auth/drive.readonly` ("See and download all your Google
+   Drive files"), then click **Update** and **Save**.
+6. **Audience:**
+   - Under **Test users**, add your own Gmail address.
+   - Then click **Publish app** and confirm **In production**.
+   - Why: in "Testing" status Google expires the sign-in after 7 days, so the scheduled job
+     would stop every week. A production app that nobody else uses doesn't need Google's
+     verification; you'll just see an "unverified app" warning when you sign in.
+7. **Client:** go to **Clients → Create client**.
+   - Application type: **Desktop app**. Name: `lolbot desktop`. Click **Create**.
+   - Click **Download JSON** and save the file as
+     `%USERPROFILE%\.lolbot\google_client_secret.json`.
+8. **Sign in once** from the project folder:
+
+   ```powershell
+   $env:PYTHONPATH = "$PWD\src"
+   .\.venv\Scripts\python.exe -m lolbot.gdrive login
+   ```
+
+   - A browser opens. Choose your account.
+   - On "Google hasn't verified this app", click **Advanced → Go to lolbot (unsafe)**.
+     This is your own app.
+   - Allow "See and download all your Google Drive files".
+   - The tab says "sign-in received". The refresh token is saved to
+     `%USERPROFILE%\.lolbot\google_token.json`.
+9. **Check:** run `.\.venv\Scripts\python.exe -m lolbot.gdrive check`. It should list the
+   Oracle's Elixir CSVs with their sizes and dates.
+
+Notes:
+- The token can read, but not change, every file in your Drive. lolbot only ever lists and
+  downloads the public OE folder. You can revoke it at any time at
+  https://myaccount.google.com/permissions (entry "lolbot").
+- If you revoke it, the daily job writes `logs\ERRORS.txt` saying to run `gdrive login` again.
+- **Fallback:** if the Drive API fails, the downloader tries the public link. If both fail,
+  the existing CSV is left untouched, and the Leaguepedia bridge (section 3) covers recent
+  games until the next successful download.
+- **Possible gap:** Google can also refuse API downloads of heavily downloaded public files
+  (`downloadQuotaExceeded`). The usual workaround is to copy the file into your own Drive
+  and download the copy. That needs a scope that can create files, so it isn't set up. Ask
+  if it keeps happening.
+
+## 2. Leaguepedia bot password (about 3 minutes)
+
+Anonymous Leaguepedia queries are throttled hard, so lolbot waits 10 seconds between
+requests. With a bot password, lolbot signs in and waits 2 seconds instead. It still
+backs off whenever Leaguepedia says "rate limited".
+
+1. Sign in to (or create) a Fandom account at https://www.fandom.com/.
+2. Open https://lol.fandom.com/wiki/Special:BotPasswords.
+3. Bot name: `lolbot`. Click **Create**.
+4. Grants: leave only **Basic rights**, which is enough for reading. Don't tick any
+   editing, uploading or high-volume editing grants.
+5. Click **Create**. The page shows a login name like `YourName@lolbot` and a password.
+   The password is shown only once.
+6. Save both in `%USERPROFILE%\.lolbot\leaguepedia.json`:
+
+   ```json
+   {"username": "YourName@lolbot", "password": "the-generated-password"}
+   ```
+
+7. **Check:** run `.\.venv\Scripts\python.exe -m lolbot.leaguepedia recent`. The first line
+   should read `Leaguepedia: signed in as YourName@lolbot`. If sign-in fails, lolbot
+   carries on anonymously and says so in the log.
+
+You can delete or reset the bot password on the same page at any time.
+
+## 3. What runs automatically
+
+| Task Scheduler task | When | What |
+|---|---|---|
+| `lolbot-daily-update` | Daily at 07:30 and 19:30 local time | `scripts\update_daily.ps1` runs `python -m lolbot.daily`. Steps: OE download (Drive API, then public link) → Leaguepedia scoreboards for the last 10 days → bridge rows (Leaguepedia games OE doesn't have yet, in OE format) → processed tables, ratings and features → roster moves and schedule → 2027 team identity → Polymarket US price history → paper picks and settlement (no orders) |
+| `lolbot-price-logger` | Every 10 minutes from 2027-01-02 00:00 | `scripts\run_price_logger.ps1 --include-props` takes snapshots of Kalshi, Polymarket and Polymarket US. For markets starting within 48 hours it also records the top 10 order-book levels. |
+
+Where to look:
+- `logs\ERRORS.txt` exists only when something failed or data is stale. It says which
+  step failed and what to do.
+- `data\status\last_run.json` holds every step's exit code and the freshness checks.
+- `logs\daily\YYYY-MM-DD.log` has the full output of each run. `logs\daily_runs.log` has
+  one line per step.
+- `logs\price_logger.log` has the logger output.
+
+Freshness checks during the season:
+- error: the model's newest game (OE plus bridge) is more than 36 hours behind Leaguepedia;
+- warning: OE itself is more than 72 hours behind;
+- error: the newest price snapshot is older than 1 hour (from 2 January).
+
+The window flashes briefly when a task starts. The tasks run only while you are signed in
+to Windows.
+
+## 4. Pre-match lineups: no usable source yet
+
+Checked 2026-12-21. None of these can be used under the project's rules:
+- **LPL official site (lpl.qq.com):** its public schedule and score JSON
+  (`LOL_MATCH2_MATCH_HOMEPAGE_BMATCH_LIST_*.js`, `searchBMatchInfo`) has no lineup field.
+  Starting lineups are published as images on Weibo and in media reposts (17173, Sina).
+  Weibo has no keyless API. The reposts are free text whose terms I couldn't read
+  (17173's terms page was down; robots.txt blocks `/qqhcs/`).
+- **Rotowire** (LPL, LCK, LEC, LCS "expected and starting lineups"): its Terms of Service
+  forbid automated access without written consent.
+- **lolesports.com:** its API needs an `x-api-key`, so it's excluded.
+- **Leaguepedia:** lineups appear only after games are played.
+- **LCK (Naver, lck.co.kr), LEC, LCS, LTA, LCP and the European regional leagues:** no
+  public, keyless, machine-readable pre-match lineup source found.

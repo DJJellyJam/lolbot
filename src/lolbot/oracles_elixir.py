@@ -4,13 +4,21 @@ Oracle's Elixir publishes one CSV per year in a public Google Drive folder
 (linked from https://oracleselixir.com/tools/downloads). This script lists that
 folder, finds the requested years and downloads them to data/oracles_elixir/.
 
+Two routes, tried in order:
+  1. the Google Drive API signed in with the user's own account (read-only scope; see
+     lolbot.gdrive and docs/automation_setup.md). Skips files whose MD5 is unchanged.
+  2. the public download link (often blocked by "Quota exceeded").
+A failed download never touches the existing CSV.
+
 Usage:
     python -m lolbot.oracles_elixir                 # 2024 2025 2026
     python -m lolbot.oracles_elixir 2026            # refresh only 2026
+    python -m lolbot.oracles_elixir 2027 --public   # skip the Drive API route
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import re
 import sys
@@ -70,16 +78,72 @@ def download(file_id: str, dest: Path) -> int:
     return total
 
 
+def _check_csv(path: Path) -> None:
+    with open(path, "rb") as f:
+        head = f.read(200).decode("utf-8", "replace")
+    if "gameid" not in head:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"Downloaded file does not look like an OE CSV: {head[:80]!r}")
+
+
+def _md5(path: Path) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def via_api(years: list[int]) -> list[int]:
+    """Download through the Drive API; returns the years that still need the public route."""
+    from lolbot import gdrive
+    try:
+        files = gdrive.list_folder(FOLDER_ID)
+    except gdrive.DriveError as e:
+        print(f"Drive API unavailable: {e}", file=sys.stderr)
+        return years
+    left = []
+    for year in years:
+        name = f"{year}_LoL_esports_match_data_from_OraclesElixir.csv"
+        f, dest = files.get(name), OUT_DIR / name
+        if not f:
+            print(f"{year}: not in the folder (API)", file=sys.stderr)
+            left.append(year)
+            continue
+        if dest.exists() and f.get("md5Checksum") and _md5(dest) == f["md5Checksum"]:
+            print(f"{year}: unchanged (modified {f.get('modifiedTime')})")
+            continue
+        try:
+            n = gdrive.download(f["id"], dest, f.get("md5Checksum"))
+            tmp = dest.with_suffix(dest.suffix + ".part")
+            _check_csv(tmp)
+            tmp.replace(dest)
+            print(f"{year}: saved {n / 1e6:.1f} MB via Drive API (modified {f.get('modifiedTime')})")
+        except (gdrive.DriveError, RuntimeError, OSError) as e:
+            print(f"{year}: Drive API download failed: {e}", file=sys.stderr)
+            left.append(year)
+    return left
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("years", nargs="*", type=int, default=[2024, 2025, 2026])
+    ap.add_argument("--public", action="store_true", help="only use the public download link")
     args = ap.parse_args(argv)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    files = list_files()
+    years = args.years if args.public else via_api(args.years)
+    if not years:
+        return 0
+    try:
+        files = list_files()
+    except OSError as e:
+        print(f"Could not reach the public Drive folder: {e}", file=sys.stderr)
+        return 1
     if not files:
         print("Could not list the Oracle's Elixir Drive folder (layout may have changed).", file=sys.stderr)
         return 1
+    args.years = years
 
     failed = 0
     for year in args.years:

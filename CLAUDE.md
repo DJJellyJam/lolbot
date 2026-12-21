@@ -8,7 +8,14 @@ Polymarket).
 
 - **Never place bets, orders or trades, and never create accounts** on Kalshi,
   Polymarket or anywhere else. The project only *reads* public data.
-- Use only public, unauthenticated endpoints. No API keys, wallets or logins.
+- Use public, unauthenticated endpoints. No API keys, wallets or logins, **except** (rule
+  change by the user, 2026-12-21) logins the user sets up themselves for **read-only data
+  access**: the Google Drive API for Oracle's Elixir and a Leaguepedia bot password. Never a
+  betting/trading account. Their secrets live in `%USERPROFILE%\.lolbot\`, never in the repo
+  (setup: `docs/automation_setup.md`). No keys lifted from websites (e.g. lolesports'
+  shared x-api-key), and no scraping a site whose terms forbid it.
+- Polymarket US (CFTC venue, available to the user) is a research venue alongside Kalshi;
+  its fees and order books differ from international Polymarket.
 - Ask the user before installing anything big (a new Python version, large
   packages such as pandas, scikit-learn or torch, system tools). Small
   pure-Python packages listed in `requirements.txt` are fine.
@@ -30,10 +37,17 @@ Polymarket).
 CLAUDE.md
 requirements.txt
 src/lolbot/            # package code
-  oracles_elixir.py    # download Oracle's Elixir match data
-  price_logger.py      # snapshot Kalshi + Polymarket LoL prices
+  oracles_elixir.py    # download Oracle's Elixir match data (Drive API, then public link)
+  gdrive.py            # read-only Google Drive API client (user's own OAuth sign-in)
+  leaguepedia.py       # Leaguepedia Cargo client (optional bot-password sign-in)
+  lp_bridge.py         # recent Leaguepedia games in OE format until OE catches up
+  polyus.py            # Polymarket US LoL markets + 1-minute price history
+  price_logger.py      # snapshot Kalshi + Polymarket + Polymarket US prices and depth
+  daily.py             # scheduled daily update: steps, logs, freshness checks, ERRORS.txt
+  ...                  # model, backtest and research modules (see docs/research_log.md)
 scripts/
-  run_price_logger.ps1 # wrapper that Task Scheduler runs
+  run_price_logger.ps1 # wrapper that Task Scheduler runs (every 10 min)
+  update_daily.ps1     # wrapper for the daily update task
 data/
   oracles_elixir/      # raw OE CSVs (one per year)
   prices/              # price snapshots (JSONL, one file per day)
@@ -66,10 +80,20 @@ All commands from the project root in PowerShell, with `$env:PYTHONPATH = "$PWD\
     `data/oracles_elixir/` with the original filename.
 - One price snapshot: `.\.venv\Scripts\python.exe -m lolbot.price_logger`
   (`--dry-run` to only print counts, `--include-props` to also log futures/novelty markets).
-- Scheduled runs: `scripts\run_price_logger.ps1` (logs to `logs\price_logger.log`),
-  registered in Task Scheduler as task `lolbot-price-logger`, every 10 minutes.
+- Scheduled runs (registered 2026-12-21 with the user's OK):
+  - `lolbot-price-logger`: `scripts\run_price_logger.ps1` (`--include-props`), every 10
+    minutes from 2027-01-02; logs to `logs\price_logger.log`.
+  - `lolbot-daily-update`: `scripts\update_daily.ps1` -> `python -m lolbot.daily`, 07:30 and
+    19:30 local. Problems go to `logs\ERRORS.txt` and `data\status\last_run.json`.
+- One-time sign-ins: `python -m lolbot.gdrive login`, and `%USERPROFILE%\.lolbot\leaguepedia.json`
+  (see `docs/automation_setup.md`).
 
 ## API notes (verified Dec 2026)
+
+- Polymarket US: public gateway `https://gateway.polymarket.us` (no key). LoL events:
+  `GET /v1/events?seriesId=33`. Price history `GET /v1/price-history?symbol=<slug>&fidelity=1&timestamp.startTimestamp=..&timestamp.endTimestamp=..`
+  (<= 24 h windows, ~1-minute points; longPrice = YES ask, shortPrice = NO ask). Book:
+  `/v1/markets/{slug}/book`. Taker fee theta*p*(1-p), theta 0.11 (app, < $10k/month).
 
 - Kalshi: `GET https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=...&status=open`,
   cursor pagination, no auth. LoL match winner series `KXLOLGAME`; per-map

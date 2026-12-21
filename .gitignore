@@ -15,3 +15,9 @@ data/
 .vscode/
 .idea/
 Thumbs.db
+
+# Secrets (normally in %USERPROFILE%\.lolbot\, never in the repo)
+.lolbot/
+*client_secret*.json
+*token*.json
+leaguepedia.json

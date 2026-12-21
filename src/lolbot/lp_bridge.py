@@ -1,0 +1,305 @@
+"""Leaguepedia bridge: recent games from Leaguepedia in Oracle's Elixir format.
+
+OE is updated about daily and needs a download; Leaguepedia's Cargo tables usually have
+a game's scoreboard within hours. This module turns Leaguepedia games that OE does not
+have yet into OE-format rows (12 per game), so the normal pipeline (lolbot.data ->
+ratings -> features -> live) can use them until OE catches up.
+
+  ScoreboardGames    teams, winner, start time, length, kills, gold, objectives, picks/bans
+  ScoreboardPlayers  per player: team, side (1 = blue), role, champion, K/D/A, gold, CS,
+                     damage to champions, vision score
+
+Leaguepedia has no gold/XP/CS differences at 10/15/20 minutes, no first-objective flags
+and no ward stats; those columns stay empty (the form features skip missing values).
+
+Identity: a Leaguepedia game is matched to an OE game when the ten picked champions are
+the same and the starts are within 3 hours. Matched games give the maps from Leaguepedia
+team / player names to OE ids, from tournament pages to OE league codes, and a linear
+calibration of "earned gold per minute" (Leaguepedia has total gold only). Only maps from
+games before the bridge window are used.
+
+Files (data/leaguepedia/):
+  sb_games.parquet, sb_players.parquet   cached scoreboards (incremental)
+  bridge_maps.json                       name -> OE id maps and calibrations
+  bridge_raw.parquet                     OE-format rows for games OE does not have yet
+
+    python -m lolbot.lp_bridge fetch --since 2026-12-01 [--until ...]
+    python -m lolbot.lp_bridge maps --before 2026-12-01
+    python -m lolbot.lp_bridge rows           # games after the last OE game, not in OE
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from lolbot.leaguepedia import cargo
+
+ROOT = Path(__file__).resolve().parents[2]
+LP = ROOT / "data" / "leaguepedia"
+PROC = ROOT / "data" / "processed"
+
+GAME_FIELDS = ("GameId,MatchId,Tournament,OverviewPage,Team1,Team2,WinTeam,DateTime_UTC,"
+               "Gamelength_Number,Team1Kills,Team2Kills,Team1Gold,Team2Gold,Team1Dragons,"
+               "Team2Dragons,Team1Barons,Team2Barons,Team1Towers,Team2Towers,Team1RiftHeralds,"
+               "Team2RiftHeralds,Team1VoidGrubs,Team2VoidGrubs,Team1Inhibitors,Team2Inhibitors,"
+               "Team1Bans,Team2Bans,Team1Picks,Team2Picks,Patch,N_GameInMatch,Winner")
+PLAYER_FIELDS = ("GameId,Link,Name,Team,Side,Role,Champion,Kills,Deaths,Assists,Gold,CS,"
+                 "DamageToChampions,VisionScore,PlayerWin,DateTime_UTC")
+ROLE = {"Top": "top", "Jungle": "jng", "Mid": "mid", "Bot": "bot", "Support": "sup"}
+MATCH_HOURS = 3
+
+
+def _norm_cols(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.drop(columns=[c for c in df.columns if c.endswith("__precision")])
+    return df.rename(columns={c: c.replace(" ", "_") for c in df.columns})
+
+
+def fetch(since: str, until: str | None = None) -> None:
+    w = f"DateTime_UTC >= '{since}'" + (f" AND DateTime_UTC < '{until}'" if until else "")
+    g = _norm_cols(pd.DataFrame(cargo("ScoreboardGames", GAME_FIELDS, where=w,
+                                      order_by="DateTime_UTC,GameId", max_rows=400_000)))
+    p = _norm_cols(pd.DataFrame(cargo("ScoreboardPlayers", PLAYER_FIELDS, where=w,
+                                      order_by="DateTime_UTC,GameId,Side,Role", max_rows=2_000_000)))
+    LP.mkdir(parents=True, exist_ok=True)
+    for name, df, key in (("sb_games", g, ["GameId"]), ("sb_players", p, ["GameId", "Side", "Role", "Link"])):
+        if df.empty:
+            print(f"{name}: no rows")
+            continue
+        df["DateTime_UTC"] = pd.to_datetime(df["DateTime_UTC"], utc=True, errors="coerce")
+        f = LP / f"{name}.parquet"
+        if f.exists():
+            df = pd.concat([pd.read_parquet(f), df], ignore_index=True)
+        df = df.drop_duplicates(key, keep="last").sort_values(["DateTime_UTC", "GameId"])
+        df.to_parquet(f, index=False)
+        print(f"{name}: {len(df):,} rows, {df['DateTime_UTC'].min()} .. {df['DateTime_UTC'].max()}")
+
+
+# ----------------------------------------------------------------------------- matching
+
+def _champ_key(champs) -> str:
+    return "|".join(sorted(str(c).strip().lower() for c in champs if isinstance(c, str) and c.strip()))
+
+
+def lp_games() -> pd.DataFrame:
+    g = pd.read_parquet(LP / "sb_games.parquet")
+    g["champ_key"] = [_champ_key((str(a) + "," + str(b)).split(",")) for a, b in zip(g["Team1Picks"], g["Team2Picks"])]
+    return g
+
+
+def oe_games() -> pd.DataFrame:
+    pg = pd.read_parquet(PROC / "player_games.parquet", columns=["gameid", "date", "champion"])
+    ck = pg.groupby("gameid")["champion"].agg(_champ_key).rename("champ_key")
+    gm = pd.read_parquet(PROC / "games.parquet")
+    return gm.merge(ck, on="gameid", how="left")
+
+
+def match_games(lg: pd.DataFrame, og: pd.DataFrame) -> pd.DataFrame:
+    """LP GameId -> OE gameid where the 10 champions agree and starts are within 3 h."""
+    a = lg[["GameId", "DateTime_UTC", "champ_key"]].dropna()
+    a = a[a["champ_key"].str.count(r"\|") == 9]
+    b = og[["gameid", "date", "champ_key"]].dropna()
+    m = a.merge(b, on="champ_key")
+    m = m[(m["DateTime_UTC"] - m["date"]).abs() <= pd.Timedelta(hours=MATCH_HOURS)]
+    m = m.drop_duplicates("GameId", keep=False).drop_duplicates("gameid", keep=False)
+    return m[["GameId", "gameid"]]
+
+
+def _league_token(overview: str) -> str:
+    """'LCK/2026 Season/Rounds 1-2' -> 'lck'; '2026 Season World Championship/...' -> 'season world championship'."""
+    s = str(overview).split("/")[0]
+    s = re.sub(r"\b(19|20)\d\d\b", "", s)
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def build_maps(before: str) -> dict:
+    lg, og = lp_games(), oe_games()
+    t0 = pd.Timestamp(before, tz="UTC")
+    lg, og = lg[lg["DateTime_UTC"] < t0], og[og["date"] < t0]
+    mt = match_games(lg, og)
+    print(f"maps: {len(mt):,} Leaguepedia games matched to OE (before {before}) "
+          f"out of {len(lg):,} Leaguepedia / {len(og):,} OE")
+    x = mt.merge(lg, on="GameId").merge(og[["gameid", "league", "blue_key", "red_key", "blue_name", "red_name"]], on="gameid")
+    # Team1 is blue in Leaguepedia scoreboards; check against the champions in OE.
+    team = pd.concat([x[["Team1", "blue_key"]].set_axis(["lp", "oe"], axis=1),
+                      x[["Team2", "red_key"]].set_axis(["lp", "oe"], axis=1)])
+    agree = team.groupby("lp")["oe"].agg(lambda s: s.value_counts(normalize=True).iloc[0])
+    team_map = team.groupby("lp")["oe"].agg(lambda s: s.value_counts().index[0])
+    league_map = (x.assign(tok=x["OverviewPage"].map(_league_token)).groupby("tok")["league"]
+                  .agg(lambda s: s.value_counts().index[0]))
+    # Players: same game, side and role.
+    lp_p = pd.read_parquet(LP / "sb_players.parquet")
+    lp_p = lp_p[lp_p["GameId"].isin(mt["GameId"])].merge(mt, on="GameId")
+    lp_p["side"] = lp_p["Side"].map({"1": "Blue", "2": "Red", 1: "Blue", 2: "Red"})
+    lp_p["position"] = lp_p["Role"].map(ROLE)
+    oe_p = pd.read_parquet(PROC / "player_games.parquet",
+                           columns=["gameid", "side", "position", "player_key", "earned gpm", "gamelength", "vspm", "cspm", "dpm"])
+    pp = lp_p.merge(oe_p, on=["gameid", "side", "position"])
+    player_map = pp.groupby("Link")["player_key"].agg(lambda s: s.value_counts().index[0])
+    # Earned gold per minute from total gold per minute (OE excludes starting and passive gold).
+    mins = pp["gamelength"] / 60
+    gpm = pd.to_numeric(pp["Gold"], errors="coerce") / mins
+    ok = gpm.notna() & pp["earned gpm"].notna()
+    slope, icpt = np.polyfit(gpm[ok], pp.loc[ok, "earned gpm"], 1)
+    chk = {}
+    for lp_col, oe_col in (("VisionScore", "vspm"), ("CS", "cspm"), ("DamageToChampions", "dpm")):
+        v = pd.to_numeric(pp[lp_col], errors="coerce") / mins
+        k = v.notna() & pp[oe_col].notna()
+        chk[oe_col] = {"corr": float(np.corrcoef(v[k], pp.loc[k, oe_col])[0, 1]),
+                       "ratio": float((pp.loc[k, oe_col] / v[k].replace(0, np.nan)).median())}
+    maps = {"before": before, "n_matched": int(len(mt)), "team": team_map.to_dict(),
+            "team_agreement": float(agree.mean()), "league": league_map.to_dict(),
+            "player": player_map.to_dict(), "earned_gpm": [float(slope), float(icpt)], "check": chk}
+    print(f"  teams {len(team_map)}, players {len(player_map)}, league tokens {len(league_map)}; "
+          f"team-map agreement {agree.mean():.1%}; earned gpm = {slope:.3f} * gold/min {icpt:+.1f}; "
+          f"per-minute checks {json.dumps({k: {a: round(b, 3) for a, b in v.items()} for k, v in chk.items()})}")
+    return maps
+
+
+# ----------------------------------------------------------------------------- OE-format rows
+
+def to_oe_rows(lg: pd.DataFrame, lp_p: pd.DataFrame, maps: dict, og: pd.DataFrame) -> pd.DataFrame:
+    """OE-format rows (10 players + 2 team rows per game) for the given Leaguepedia games."""
+    from lolbot.live import is_playoff_stage
+    a, b = maps["earned_gpm"]
+    tm, pm, lm = maps["team"], maps["player"], maps["league"]
+    # Fallback league: the OE team's most recent league.
+    last_league = {}
+    for side in ("blue", "red"):
+        s = og.sort_values("date")[[f"{side}_key", "league"]].dropna()
+        last_league.update(dict(zip(s[f"{side}_key"], s["league"])))
+    pl = lp_p.copy()
+    pl["side"] = pl["Side"].astype(str).map({"1": "Blue", "2": "Red"})
+    pl["position"] = pl["Role"].map(ROLE)
+    for c in ("Kills", "Deaths", "Assists", "Gold", "CS", "DamageToChampions", "VisionScore"):
+        pl[c] = pd.to_numeric(pl[c], errors="coerce")
+    rows = []
+    for g in lg.itertuples(index=False):
+        ps = pl[pl["GameId"] == g.GameId]
+        if len(ps) != 10 or ps["position"].isna().any() or ps.duplicated(["side", "position"]).any():
+            continue
+        mins = float(g.Gamelength_Number) if pd.notna(g.Gamelength_Number) else np.nan
+        if not mins or np.isnan(mins):
+            continue
+        t1, t2 = tm.get(g.Team1), tm.get(g.Team2)
+        league = lm.get(_league_token(g.OverviewPage)) or last_league.get(t1) or last_league.get(t2) or str(g.OverviewPage).split("/")[0]
+        win1 = str(g.Winner) == "1"
+        gid = f"lp:{g.MatchId}_game_{int(g.N_GameInMatch) if pd.notna(g.N_GameInMatch) else 1}"
+        base = {"gameid": gid, "datacompleteness": "leaguepedia", "league": league,
+                "year": g.DateTime_UTC.year, "split": np.nan,
+                "playoffs": int(is_playoff_stage(g.Tournament, g.MatchId)), "date": g.DateTime_UTC,
+                "game": int(g.N_GameInMatch) if pd.notna(g.N_GameInMatch) else 1,
+                "patch": pd.to_numeric(g.Patch, errors="coerce"), "gamelength": mins * 60}
+        team_tot = {}
+        for side, n, opp in (("Blue", "1", "2"), ("Red", "2", "1")):
+            sp = ps[ps["side"] == side]
+            team_name = getattr(g, f"Team{n}")
+            k = pd.to_numeric(getattr(g, f"Team{n}Kills"), errors="coerce")
+            ok = pd.to_numeric(getattr(g, f"Team{opp}Kills"), errors="coerce")
+            gold = sp["Gold"].sum()
+            team_tot[side] = {"dmg": sp["DamageToChampions"].sum(), "egpm": a * gold / mins + 5 * b}
+            num = lambda f, nn=n: pd.to_numeric(getattr(g, f"Team{nn}{f}"), errors="coerce")
+            bans = str(getattr(g, f"Team{n}Bans")).split(",") + [None] * 5
+            picks = str(getattr(g, f"Team{n}Picks")).split(",") + [None] * 5
+            row = dict(base, side=side, position="team", playername=np.nan, playerid=np.nan,
+                       teamname=team_name, teamid=tm.get(team_name, np.nan), champion=np.nan,
+                       result=int(win1 == (n == "1")), kills=k, deaths=ok,
+                       assists=sp["Assists"].sum(), teamkills=k, teamdeaths=ok,
+                       dragons=num("Dragons"), opp_dragons=num("Dragons", opp),
+                       heralds=num("RiftHeralds"), void_grubs=num("VoidGrubs"),
+                       opp_void_grubs=num("VoidGrubs", opp), barons=num("Barons"),
+                       opp_barons=num("Barons", opp), towers=num("Towers"), opp_towers=num("Towers", opp),
+                       inhibitors=num("Inhibitors"), opp_inhibitors=num("Inhibitors", opp),
+                       damagetochampions=team_tot[side]["dmg"], dpm=team_tot[side]["dmg"] / mins,
+                       vspm=sp["VisionScore"].sum() / mins, cspm=sp["CS"].sum() / mins,
+                       **{"earned gpm": team_tot[side]["egpm"], "team kpm": k / mins, "ckpm": (k + ok) / mins})
+            for i in range(5):
+                row[f"ban{i + 1}"] = bans[i].strip() if isinstance(bans[i], str) and bans[i].strip() else np.nan
+                row[f"pick{i + 1}"] = picks[i].strip() if isinstance(picks[i], str) and picks[i].strip() else np.nan
+            rows.append(row)
+        for r in ps.itertuples(index=False):
+            side = r.side
+            n = "1" if side == "Blue" else "2"
+            team_name = getattr(g, f"Team{n}")
+            tk = pd.to_numeric(getattr(g, f"Team{n}Kills"), errors="coerce")
+            egpm = a * r.Gold / mins + b
+            rows.append(dict(base, side=side, position=r.position, playername=r.Name,
+                             playerid=pm.get(r.Link, np.nan), teamname=team_name,
+                             teamid=tm.get(team_name, np.nan), champion=r.Champion,
+                             result=int(win1 == (n == "1")), kills=r.Kills, deaths=r.Deaths,
+                             assists=r.Assists, teamkills=tk,
+                             teamdeaths=pd.to_numeric(getattr(g, f"Team{'2' if n == '1' else '1'}Kills"), errors="coerce"),
+                             damagetochampions=r.DamageToChampions, dpm=r.DamageToChampions / mins,
+                             damageshare=r.DamageToChampions / team_tot[side]["dmg"] if team_tot[side]["dmg"] else np.nan,
+                             vspm=r.VisionScore / mins, cspm=r.CS / mins,
+                             **{"earned gpm": egpm,
+                                "earnedgoldshare": egpm / team_tot[side]["egpm"] if team_tot[side]["egpm"] else np.nan}))
+    out = pd.DataFrame(rows)
+    if len(out):
+        out["source_file"] = "leaguepedia"
+    return out
+
+
+def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
+         until: pd.Timestamp | None = None, write: bool = True) -> pd.DataFrame:
+    """OE-format rows for Leaguepedia games that OE does not have, started after `after`
+    (default: 2 days before the last OE game) and before `until`."""
+    og = oe_games()
+    after = after if after is not None else og["date"].max() - pd.Timedelta(days=2)
+    mf = LP / "bridge_maps.json"
+    if maps_before:
+        maps = build_maps(maps_before)
+    elif mf.exists():
+        maps = json.loads(mf.read_text(encoding="utf-8"))
+    else:
+        maps = build_maps(str(after.date()))
+        mf.write_text(json.dumps(maps), encoding="utf-8")
+    lg = lp_games()
+    lg = lg[lg["DateTime_UTC"] >= after]
+    if until is not None:
+        lg = lg[lg["DateTime_UTC"] < until]
+    in_oe = set(match_games(lg, og[og["date"] >= after - pd.Timedelta(hours=MATCH_HOURS)])["GameId"])
+    lg = lg[~lg["GameId"].isin(in_oe)]
+    lp_p = pd.read_parquet(LP / "sb_players.parquet")
+    lp_p = lp_p[lp_p["GameId"].isin(lg["GameId"])]
+    out = to_oe_rows(lg, lp_p, maps, og)
+    n_games = out["gameid"].nunique() if len(out) else 0
+    if len(out):
+        t = out[out["position"] == "team"]
+        print(f"bridge: {n_games} games after {after:%Y-%m-%d %H:%M} not in OE "
+              f"({len(in_oe)} already in OE skipped); teams mapped to OE ids "
+              f"{t['teamid'].notna().mean():.1%}, players mapped "
+              f"{out.loc[out['position'] != 'team', 'playerid'].notna().mean():.1%}")
+    else:
+        print(f"bridge: no Leaguepedia games after {after:%Y-%m-%d %H:%M} missing from OE")
+    if write:
+        (out if len(out) else pd.DataFrame({"gameid": pd.Series(dtype=str)})).to_parquet(LP / "bridge_raw.parquet", index=False)
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["fetch", "maps", "rows"])
+    ap.add_argument("--since")
+    ap.add_argument("--until")
+    ap.add_argument("--before")
+    a = ap.parse_args(argv)
+    if a.cmd == "fetch":
+        since = a.since or (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=10)).strftime("%Y-%m-%d")
+        fetch(since, a.until)
+    elif a.cmd == "maps":
+        before = a.before or pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d")
+        maps = build_maps(before)
+        (LP / "bridge_maps.json").write_text(json.dumps(maps), encoding="utf-8")
+    else:
+        rows()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

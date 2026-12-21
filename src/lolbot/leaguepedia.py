@@ -1,8 +1,11 @@
 """Leaguepedia (lol.fandom.com) public Cargo API client: rosters, schedules, lineups.
 
-Read-only and unauthenticated. Anonymous Cargo queries are rate limited hard (1 req/s
-got us blocked), so this waits PACE seconds between requests and backs off for minutes
-when told "ratelimited". 500 rows per request; results saved under data/leaguepedia/.
+Read-only. Anonymous Cargo queries are rate limited hard (1 req/s got us blocked), so this
+waits PACE seconds between requests and backs off for minutes when told "ratelimited".
+If the user has created a Leaguepedia bot password (Special:BotPasswords, read-only
+grants), it signs in with it and uses the shorter PACE_LOGGED_IN. Credentials are read
+from %USERPROFILE%\.lolbot\leaguepedia.json ({"username": "Name@botname", "password":
+"..."}) or LOLBOT_LP_USER / LOLBOT_LP_PASSWORD; never from the repo. 500 rows per request; results saved under data/leaguepedia/.
 Tables used:
 
   RosterChanges      dated joins/leaves (offseason signings, promotions, benchings)
@@ -15,7 +18,9 @@ Tables used:
 from __future__ import annotations
 
 import argparse
+import http.cookiejar
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -29,8 +34,50 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "data" / "leaguepedia"
 API = "https://lol.fandom.com/api.php"
 UA = {"User-Agent": "lolbot-research/0.1 (read-only; esports statistics research)"}
-PACE = 10.0  # seconds between requests
+PACE = 10.0  # seconds between requests, anonymous
+PACE_LOGGED_IN = 2.0
+SECRETS = Path(os.environ.get("LOLBOT_SECRETS", Path.home() / ".lolbot"))
 _last = [0.0]
+_session: dict = {}
+
+
+def _credentials() -> tuple[str, str] | None:
+    u, p = os.environ.get("LOLBOT_LP_USER"), os.environ.get("LOLBOT_LP_PASSWORD")
+    if u and p:
+        return u, p
+    f = SECRETS / "leaguepedia.json"
+    if f.exists():
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if d.get("username") and d.get("password"):
+            return d["username"], d["password"]
+    return None
+
+
+def _opener():
+    """A cookie-keeping opener, signed in with the bot password when one is configured."""
+    if "opener" in _session:
+        return _session["opener"]
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    _session.update(opener=op, pace=PACE, user=None)
+    cred = _credentials()
+    if cred:
+        try:
+            q = {"action": "query", "meta": "tokens", "type": "login", "format": "json"}
+            with op.open(urllib.request.Request(API + "?" + urllib.parse.urlencode(q), headers=UA), timeout=60) as r:
+                tok = json.load(r)["query"]["tokens"]["logintoken"]
+            body = urllib.parse.urlencode({"action": "login", "lgname": cred[0], "lgpassword": cred[1],
+                                           "lgtoken": tok, "format": "json"}).encode()
+            with op.open(urllib.request.Request(API, data=body, headers=UA), timeout=60) as r:
+                res = json.load(r).get("login", {})
+            if res.get("result") == "Success":
+                _session.update(pace=PACE_LOGGED_IN, user=res.get("lgusername"))
+                print(f"  Leaguepedia: signed in as {res.get('lgusername')} (bot password)", flush=True)
+            else:
+                print(f"  Leaguepedia: bot-password sign-in failed ({res.get('result')}: "
+                      f"{res.get('reason', '')}); continuing anonymously", file=sys.stderr, flush=True)
+        except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as e:
+            print(f"  Leaguepedia: sign-in error ({e}); continuing anonymously", file=sys.stderr, flush=True)
+    return op
 
 
 def cargo(tables: str, fields: str, where: str = "", order_by: str = "", join_on: str = "",
@@ -47,13 +94,14 @@ def cargo(tables: str, fields: str, where: str = "", order_by: str = "", join_on
         if join_on:
             q["join_on"] = join_on
         url = API + "?" + urllib.parse.urlencode(q)
+        op = _opener()
         for attempt in range(5):
-            wait = PACE - (time.monotonic() - _last[0])
+            wait = _session["pace"] - (time.monotonic() - _last[0])
             if wait > 0:
                 time.sleep(wait)
             _last[0] = time.monotonic()
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+                with op.open(urllib.request.Request(url, headers=UA), timeout=60) as r:
                     d = json.load(r)
                 break
             except (urllib.error.URLError, TimeoutError, ValueError) as e:

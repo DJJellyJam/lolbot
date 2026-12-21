@@ -26,6 +26,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = ROOT / "data" / "oracles_elixir"
 OUT_DIR = ROOT / "data" / "processed"
+BRIDGE = ROOT / "data" / "leaguepedia" / "bridge_raw.parquet"
 
 POSITIONS = ["top", "jng", "mid", "bot", "sup"]
 
@@ -51,7 +52,7 @@ def raw_files() -> list[Path]:
     return sorted(RAW_DIR.glob("*_LoL_esports_match_data_from_OraclesElixir.csv"))
 
 
-def load_raw(paths: list[Path] | None = None) -> pd.DataFrame:
+def load_raw(paths: list[Path] | None = None, include_bridge: bool = True) -> pd.DataFrame:
     paths = paths or raw_files()
     if not paths:
         raise FileNotFoundError(f"No Oracle's Elixir CSVs in {RAW_DIR}")
@@ -63,6 +64,16 @@ def load_raw(paths: list[Path] | None = None) -> pd.DataFrame:
         df["source_file"] = p.name
         frames.append(df)
         print(f"  read {p.name}: {len(df):,} rows")
+    # Recent games OE does not have yet, rebuilt from Leaguepedia (lolbot.lp_bridge rows).
+    # They are only ever games after OE's last game and not matched to an OE game.
+    if include_bridge and BRIDGE.exists():
+        br = pd.read_parquet(BRIDGE)
+        if len(br):
+            last_oe = pd.to_datetime(pd.concat([f["date"] for f in frames]), errors="coerce", utc=True).max()
+            br = br[pd.to_datetime(br["date"], utc=True) > last_oe - pd.Timedelta(days=2)]
+            br = br[~br["gameid"].isin(set(pd.concat([f["gameid"].astype(str) for f in frames])))]
+            frames.append(br[[c for c in br.columns if c in META + STATS + ["source_file"]]])
+            print(f"  + Leaguepedia bridge: {br['gameid'].nunique():,} games after the last OE game")
     df = pd.concat(frames, ignore_index=True)
     df["date"] = pd.to_datetime(df["date"], errors="coerce", utc=True)
     df["gameid"] = df["gameid"].astype(str)
