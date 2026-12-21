@@ -434,10 +434,31 @@ def map_pair(team: str, opp: str, idx: dict) -> tuple[str | None, str | None]:
     return best[2], best[3]
 
 
-def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True) -> pd.DataFrame:
+def simulated_markets(now: pd.Timestamp) -> pd.DataFrame:
+    """Kalshi match markets as they stood at `now` (from the price archive), in the same
+    shape open_kalshi() returns: an end-to-end test of picks() on a past day."""
+    from lolbot.backtest import MK
+    mt = pd.read_parquet(MK / "matched.parquet")
+    mt = mt[(mt["venue"] == "kalshi") & mt["oe_start"].notna()].copy()
+    mt["start"] = pd.to_datetime(mt["oe_start"], utc=True)
+    mt = mt[(mt["start"] > now) & (mt["start"] < now + pd.Timedelta(hours=24))]
+    c = pd.read_parquet(MK / "kalshi_candles.parquet").rename(columns={"ticker": "market"})
+    c = c[c["market"].isin(set(mt["market"])) & (c["ts"] < now) & (c["ts"] >= now - pd.Timedelta(hours=6))]
+    c = c[c["bid"].notna() & c["ask"].notna()].sort_values("ts").drop_duplicates("market", keep="last")
+    mt = mt.merge(c[["market", "bid", "ask"]], on="market")
+    return pd.DataFrame({"venue": "kalshi", "market": mt["market"], "event": mt["event"], "team": mt["team"],
+                         "opponent": mt["opponent"], "league_text": None, "start": mt["start"],
+                         "bid": mt["bid"].astype(float), "ask": mt["ask"].astype(float), "best_of": None,
+                         "sim_won": mt["oe_team_won"]})
+
+
+def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
+          include_openers: bool = False, simulate: str | None = None) -> pd.DataFrame:
     from lolbot.backtest import kalshi_fee
     from lolbot.evaluate import MAJOR_LEAGUES
-    now = pd.Timestamp.now(tz="UTC")
+    now = pd.Timestamp(simulate, tz="UTC") if simulate else pd.Timestamp.now(tz="UTC")
+    if simulate:
+        log = False  # a past-day simulation never writes to the paper log
     sf = PAPER / "strategy.json"
     if not sf.exists():
         print("No frozen strategy yet: run `python -m lolbot.live strategy` first.")
@@ -446,12 +467,16 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True) -
     games = pd.read_parquet(PROC / "games.parquet")
     tg = pd.read_parquet(PROC / "team_games.parquet")
     pg = pd.read_parquet(PROC / "player_games.parquet")
+    if simulate:
+        games, tg, pg = games[games["date"] < now], tg[tg["date"] < now], pg[pg["date"] < now]
     stale_d = (now - games["date"].max()).total_seconds() / 86400
     if stale_d > 2:
         print(f"WARNING: Oracle's Elixir data ends {games['date'].max():%Y-%m-%d} ({stale_d:.0f} days ago). "
               f"Refresh it (and rerun lolbot.data / features) before trusting predictions.")
     mk = []
-    for name, fn in (("kalshi", open_kalshi), ("polymarket", open_polymarket)):
+    sources = (("simulated kalshi", lambda: simulated_markets(now)),) if simulate else (
+        ("kalshi", open_kalshi), ("polymarket", open_polymarket))
+    for name, fn in sources:
         try:
             mk.append(fn())
         except Exception as e:  # one venue failing must not stop the other
@@ -486,9 +511,17 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True) -
     feats = features_for(mu, now, games, tg, pg)
     gf = pd.read_parquet(PROC / "game_features.parquet")
     pr = predict(feats, final_model(now, gf), *calibrators())
+    # (final_model trains on games before `now` only; calibration is fitted on 2024-25)
     pa = {(a, b): p for a, b, p in zip(pr["team_a"], pr["team_b"], pr["p_series_a"])}
     mk["p_model"] = [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])]
     mk["league"] = [idx[k]["league"] for k in mk["team_key"]]
+    # Season-opener guard: the backtest never bet in a league's first 4 weeks (the rolling
+    # rule needs 3 months of history) and on 2026 openers the model lost to the market
+    # (log loss 0.654 vs 0.639). Openers are logged but never picked unless asked.
+    yr0 = pd.Timestamp(year=now.year, month=1, day=1, tz="UTC")
+    first_this_year = games[games["date"] >= yr0].groupby("league")["date"].min()
+    mk["opener"] = [(lg not in first_this_year.index) or (now - first_this_year[lg] < pd.Timedelta(days=28))
+                    for lg in mk["league"]]
     L = lambda p: np.log(np.clip(p, 1e-3, 1 - 1e-3) / (1 - np.clip(p, 1e-3, 1 - 1e-3)))
     out = []
     for r in mk.itertuples(index=False):
@@ -506,14 +539,17 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True) -
         for team, p, cost in sides:
             edge = p - cost
             ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
-            pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98)
+            pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98
+                        and (include_openers or not r.opener))
             frac = min(0.05, max(0.0, 0.25 * edge / (1 - cost))) if pick else 0.0
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
                         "start": r.start.isoformat(), "p_model": round(float(r.p_model if team == r.team else 1 - r.p_model), 4),
                         "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
                         "cost": round(float(cost), 4), "edge": round(float(edge), 4), "pick": pick,
-                        "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1})
+                        "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
+                        "opener": bool(r.opener),
+                        "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
     res = pd.DataFrame(out)
     if res.empty:
         return res
@@ -583,13 +619,20 @@ def main(argv=None) -> int:
     ap.add_argument("--max-lead", type=float, default=8.0, help="hours before start (latest bet)")
     ap.add_argument("--bankroll", type=float, default=100.0, help="for stake suggestions only")
     ap.add_argument("--no-log", action="store_true")
+    ap.add_argument("--simulate", default=None, metavar="ISO_TIME",
+                    help="end-to-end test: run picks as of a past moment with archived Kalshi prices")
+    ap.add_argument("--include-openers", action="store_true",
+                    help="allow picks in a league's first 4 weeks (untested in the backtest)")
     a = ap.parse_args(argv)
     if a.what == "replay":
         replay(a.date, a.days)
     elif a.what == "strategy":
         write_strategy()
     elif a.what == "picks":
-        picks(a.min_lead, a.max_lead, a.bankroll, not a.no_log)
+        res = picks(a.min_lead, a.max_lead, a.bankroll, not a.no_log, a.include_openers, a.simulate)
+        if a.simulate and len(res) and res["pick"].any():
+            p = res[res["pick"]]
+            print(f"simulated picks: {len(p)}, won {p['won'].mean():.0%}, flat ROI {(p['won'] - p['cost']).sum() / p['cost'].sum():+.1%}")
     else:
         settle()
     return 0

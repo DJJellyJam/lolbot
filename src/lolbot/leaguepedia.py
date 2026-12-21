@@ -102,6 +102,17 @@ def schedule(since: str, until: str | None = None) -> pd.DataFrame:
     return df
 
 
+def coach_changes(since: str) -> pd.DataFrame:
+    rows = cargo("RosterChanges", "Date_Sort,Player,Team,Direction,Role,RoleModifier,Status",
+                 where=f"Date_Sort >= '{since}' AND Role IN ('Coach','Head Coach')", order_by="Date_Sort")
+    df = pd.DataFrame(rows).rename(columns={"Date Sort": "date", "Player": "coach", "Team": "team",
+                                            "Direction": "direction", "Role": "role",
+                                            "RoleModifier": "role_modifier", "Status": "status"})
+    df = df.drop(columns=[c for c in df.columns if c.endswith("__precision")])
+    df["date"] = pd.to_datetime(df["date"], utc=True, errors="coerce")
+    return df
+
+
 def _clean(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     return df.drop(columns=[c for c in df.columns if c.endswith("__precision")])
@@ -129,12 +140,17 @@ def team_redirects() -> pd.DataFrame:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["rosterchanges", "schedule", "season"])
+    ap.add_argument("what", choices=["rosterchanges", "schedule", "season", "coaches"])
     ap.add_argument("--since", default=None)
     ap.add_argument("--until", default=None)
     ap.add_argument("--year", type=int, default=2027)
     a = ap.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
+    if a.what == "coaches":
+        df = coach_changes(a.since or "2023-06-01")
+        df.to_parquet(OUT / "coach_changes.parquet", index=False)
+        print(f"coach changes: {len(df):,} rows")
+        return 0
     if a.what == "season":
         t = tournaments(a.year)
         t.to_parquet(OUT / f"tournaments_{a.year}.parquet", index=False)

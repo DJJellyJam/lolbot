@@ -35,7 +35,7 @@ def opener_flags(s: pd.DataFrame, date_col: str = "start") -> pd.Series:
     return (s[date_col] < first + pd.Timedelta(days=OPENER_DAYS)) & (first.dt.month <= 2)
 
 
-def report(models=("gbmN", "gbmlastN", "gbmrosterN", "hybrid")) -> None:
+def report(models=("gbmN", "trbaselast", "trbaseroster", "trprroster", "hybrid")) -> None:
     print(f"=== Openers = first {OPENER_DAYS} days of each league's year (leagues starting Jan-Feb) ===")
     for m in models:
         f = PROC / f"{m}_series_preds.parquet"
@@ -49,11 +49,11 @@ def report(models=("gbmN", "gbmlastN", "gbmrosterN", "hybrid")) -> None:
         for (yr, op), d in sp.groupby([sp["start"].dt.year, "opener"]):
             s = scores(d["a_win"], d["p_series_a"])
             print(f"  {yr} {'openers' if op else 'rest   '} n={s['n']:5}  logloss {s['logloss']:.4f}  acc {s['acc']:.3f}  ece {s['ece']:.3f}")
-    rows = PROC / "backtest_rows_gbmlastN.parquet"
+    rows = PROC / "backtest_rows_trprroster.parquet"
     if rows.exists():
         r = pd.read_parquet(rows)
         r = r[r["venue"] == "kalshi"].sort_values("x_is_a", ascending=False).drop_duplicates("series_id")
-        sp = pd.read_parquet(PROC / "gbmlastN_series_preds.parquet")[["series_id", "start", "league"]]
+        sp = pd.read_parquet(PROC / "trprroster_series_preds.parquet")[["series_id", "start", "league"]]
         sp["opener"] = opener_flags(sp)
         r = r.merge(sp[["series_id", "opener"]], on="series_id")
         print("\nKalshi 2026, 6h before start (series priced at the lead):")

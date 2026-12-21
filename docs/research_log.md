@@ -343,3 +343,6 @@ Horse race unchanged (model coef t 10.8 at 12h, 5.8 at 6h, 1.4 at 1h).
 Live replay (2026-08-15, 44 series): live vs backtest mean |diff| 0.014 (was 0.007): live
 assumes the league's latest patch and playoffs = False (3 of 44 were playoffs); both are
 real live-information gaps, not bugs.
+- **H9 (before testing) Coaching changes.** A new head coach at season start shifts a team's
+  results vs expectation in its first weeks (direction unknown a priori); a flag for
+  "head coach changed since the team's last game" improves opener predictions.

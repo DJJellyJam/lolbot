@@ -227,12 +227,22 @@ def tune(games: pd.DataFrame) -> tuple[HybridParams, pd.DataFrame]:
     return best, res
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--no-tune", action="store_true",
+                    help="daily refresh: reuse the best parameters in hybrid_tuning.csv (no grid search)")
+    a = ap.parse_args(argv)
     games = pd.read_parquet(PROC / "games.parquet")
     series = pd.read_parquet(PROC / "series.parquet")
-    best, grid = tune(games)
-    print("\nTop 5 on VALIDATION (2024-2025):")
-    print(grid.head(5).to_string(index=False))
+    if a.no_tune:
+        grid = pd.read_csv(PROC / "hybrid_tuning.csv")
+        r0 = grid.sort_values("logloss").iloc[0]
+        best = HybridParams(**{k: type(getattr(HybridParams(), k))(r0[k]) for k in asdict(HybridParams())})
+    else:
+        best, grid = tune(games)
+        print("\nTop 5 on VALIDATION (2024-2025):")
+        print(grid.head(5).to_string(index=False))
     print("\nBest:", best)
 
     preds = run_hybrid(games, best)
@@ -259,7 +269,8 @@ def main() -> int:
 
     preds.to_parquet(PROC / "hybrid_game_preds.parquet", index=False)
     sp.to_parquet(PROC / "hybrid_series_preds.parquet", index=False)
-    grid.to_csv(PROC / "hybrid_tuning.csv", index=False)
+    if not a.no_tune:
+        grid.to_csv(PROC / "hybrid_tuning.csv", index=False)
     print(f"\nSaved predictions to {PROC}")
     return 0
 
