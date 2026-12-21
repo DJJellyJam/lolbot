@@ -693,3 +693,101 @@ candidate new hypothesis, not tested.
 Kept: nothing. Live change: playoffs flag. Dropped: H15, H16 (control), H17 (ECE), H18.
 Gate trials: 4 (+1 control). 2026 market looks: about 45 (section A ~40, H18 ~4). Total
 looks at 2026 market results about 155.
+
+## Part D (2026-12-21): Polymarket US, automated data, LPL announced lineups
+
+User decisions this round:
+- Polymarket US is available to the user and is a tradable research venue.
+- Rule change: logins the user sets up are allowed for read-only data access only.
+- Price logger approved, starting 2027-01-02.
+
+### Polymarket US: what it lists and its API
+- Public keyless gateway `gateway.polymarket.us`. LoL is league `lol` (sport `esports`,
+  series 33). There are 1,845 events from 2026-04-15 to 2026-11-14 with 1,873 match-winner
+  markets (`esports_match_winner` 1,595, `moneyline` 278) and 98 futures. No props or
+  per-game markets were seen.
+- Price history: `/v1/price-history?symbol=<slug>&fidelity=1` with a start/end window of at
+  most 24 h gives about 1-minute points for settled markets. `INTERVAL_ALL` returns only
+  daily points for old markets.
+- `longPrice` = YES display price, normally the best ask. `shortPrice` = NO display price,
+  normally 1 − best bid. Both are buy prices before fees, so unlike international
+  Polymarket (mid/last-trade buckets) this history is executable.
+- Fee: taker θ·p·(1−p), θ 0.11 for app users below $10k a month (0.0695 for API takers).
+  Makers pay nothing.
+- Backfill: `lolbot.polyus fetch` takes the windows [−48 h, −24 h] and [−24 h, +2 h] around
+  each listed start, plus the settlement.
+
+### Pre-match lineup sources (checked 2026-12-21): none usable
+- lpl.qq.com: the public schedule/score JSON (`LOL_MATCH2_MATCH_HOMEPAGE_BMATCH_LIST_*.js`,
+  `searchBMatchInfo`) has no lineup field. The official news feed (wmp tag 2083) has no
+  lineup posts. Lineups are published as Weibo images and in media reposts (17173, Sina).
+  The 17173 terms page could not be read, and robots.txt disallows `/qqhcs/`.
+- Rotowire (LPL, LCK, LEC, LCS expected/starting lineups): Terms of Use Art. VI forbid
+  automated access without written consent. Excluded.
+- lolesports API: needs x-api-key. Excluded.
+- Leaguepedia: lineups only after games.
+- Naver / lck.co.kr / LEC / LCS / LTA / LCP / ERLs: nothing found.
+
+### LPL announced-lineup test (upper bound)
+Hypothesis (written before running): if the LPL lineup announced 7–9 h before a match were
+known at the 6 h bet, LPL bets would improve. Upper bound: honest `trprroster`
+predictions, except LPL series use `trpr` (actual lineups), as if every announcement were
+right. Model `trlpl`.
+- Series log loss, actual minus honest lineups, LPL: 2024 −0.0060 (se 0.0051), 2025
+  −0.0021 (0.0026), 2026 +0.0071 (0.0128). All leagues: −0.0066 / −0.0085 / −0.0133. LPL
+  lineups are predictable from the last game and roster moves; knowing them adds about
+  nothing.
+- Kalshi 6 h, LPL rows (243 series): market 0.6175, honest 0.6246, announced 0.6318.
+  Rolling strategy (all leagues): +8.3% (287 bets) honest vs +8.1% (289) announced.
+  LPL-only bets with a monthly refitted blend: edge ≥ 3c 25 bets +18.5% (honest) vs 27 bets
+  +13.9% (announced).
+- Where knowing the lineup pays (2024–26, sum of log-loss gain): KeSPA Cup, LAS, LPLOL,
+  NEXO, EBL, LRS, AL, LJL, Hitpoint Challengers, LCP. These ten account for 56% of the total
+  gain. They are minor and regional leagues, and none has a usable pre-match source.
+- **Conclusion:** an LPL lineup feed is not worth building. The lineup edge sits in minor
+  leagues and the KeSPA Cup, where no lineup source exists.
+
+### Polymarket US backtest (adopted `trprroster`, real asks + taker fee 0.11·p·(1−p))
+- Backfill: 1,873 markets, 4.93M one-minute points. Quotes with yes_ask + no_ask − 1 above
+  0.15 are dropped as empty books (about 10% of points). The median spread is 1c.
+- Matching: 89.4% of markets matched to OE series; settlement agrees with OE 99.9% (n 1,663).
+- Accuracy, model alone vs market (Polymarket US rows): at the start 0.5761 vs 0.5496 (1,639
+  series); 6 h 0.5751 vs 0.5571 (1,537). The market is the better forecaster, as on Kalshi.
+- Rolling monthly strategy (choices from earlier months only; needs 3 months, so bets run
+  Jul–Oct only):
+
+| lead | Kalshi | Polymarket US |
+|---|---|---|
+| 0 h | 326 bets +6.9% [+1.0, +12.5] | 235 bets +11.7% [+3.5, +19.3] |
+| 6 h | 287 bets +8.3% [+1.1, +15.8] | 213 bets +12.6% [+4.3, +20.7] |
+| 12 h | 235 bets +13.6% [+5.5, +21.5] | 213 bets +9.7% [+2.5, +17.5] |
+| 24 h | 369 bets +0.9% | 143 bets +9.9% [−1.6, +21.1] |
+
+- 6 h Polymarket US details:
+  - By month: Jul 169 bets +7.7%; Aug 26 bets +43.7%; Sep 17 bets +43.5%; Oct 1 bet. Units
+    +15.9; without the best month +7.7; without the best two +2.8.
+  - CLV vs mid +2.64c (t 4.2, 59% > 0). Selling at the closing bid net of fee −2.78c (21% > 0).
+    The close mid is about equal to our all-in cost (−0.04c), so CLV-implied ROI is +1.0%
+    (Kalshi −2.3%).
+  - Entry cost minus mid: 2.7c on Polymarket US vs 3.9c on Kalshi.
+- Frozen rule (minor, edge ≥ 6c) applied unchanged, blend refitted monthly, Jun–Nov: 94 bets
+  +35.5% [+17.8, +53.0]. Minor at 3/4/5/8c: +19 / +26 / +34 / +42%. On Kalshi over the same
+  Jul–Oct months the same rule gives 63 bets +8.1%.
+- Why the difference: on the 52 series both venues bet (minor, ≥ 6c), returns are equal
+  (Kalshi +10.8%, Polymarket US +11.4%). The excess is 41 bets only Polymarket US
+  triggered, at +65%. 29 of them had a Kalshi quote; in 93% of those our side was cheaper on
+  Polymarket US than on Kalshi (mean gap 4.4c).
+- Quote checks:
+  - Polymarket US mids track Kalshi (mean |gap| 1.1c, corr 0.994; 1,479 series).
+  - Spread at bet time: median 1c, p90 1c.
+  - 31% of bet quotes did not move in the 6 h before the bet. Those bets made −7.4% (65);
+    bets on quotes that moved made +21.9% (148).
+- Model-free cross-venue rule (buy on Polymarket US when ask + fee ≤ Kalshi mid − x): 6 h
+  +12.2% (102 bets) to +22.6% (56), CIs include 0; 12 h −7% to −28%. On its own it is not
+  an edge.
+- **Reading:** Polymarket US prices are executable, tighter than Kalshi and slightly
+  softer, especially for minor leagues. The same model signal earns more there, partly
+  from occasional gaps to Kalshi. The weak points: 4 months; quote size unknown (the
+  history has no depth); 31% of quotes were static. **Not adopted as a strategy change**
+  until the price logger's depth snapshots (from 2027-01-02) show the asks have size. It is a
+  candidate second venue for paper trading.

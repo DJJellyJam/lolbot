@@ -60,24 +60,34 @@ def _norm_cols(df: pd.DataFrame) -> pd.DataFrame:
     return df.rename(columns={c: c.replace(" ", "_") for c in df.columns})
 
 
-def fetch(since: str, until: str | None = None) -> None:
-    w = f"DateTime_UTC >= '{since}'" + (f" AND DateTime_UTC < '{until}'" if until else "")
-    g = _norm_cols(pd.DataFrame(cargo("ScoreboardGames", GAME_FIELDS, where=w,
-                                      order_by="DateTime_UTC,GameId", max_rows=400_000)))
-    p = _norm_cols(pd.DataFrame(cargo("ScoreboardPlayers", PLAYER_FIELDS, where=w,
-                                      order_by="DateTime_UTC,GameId,Side,Role", max_rows=2_000_000)))
+def _save(name: str, df: pd.DataFrame, key: list[str]) -> None:
+    if df.empty:
+        return
+    df = df.copy()
+    df["DateTime_UTC"] = pd.to_datetime(df["DateTime_UTC"], utc=True, errors="coerce")
+    f = LP / f"{name}.parquet"
+    if f.exists():
+        df = pd.concat([pd.read_parquet(f), df], ignore_index=True)
+    df = df.drop_duplicates(key, keep="last").sort_values(["DateTime_UTC", "GameId"])
+    df.to_parquet(f, index=False)
+
+
+def fetch(since: str, until: str | None = None, chunk_days: int = 3) -> None:
+    """Scoreboards in short date windows (deep offset paging is very slow on Cargo);
+    each window is saved as soon as it is fetched, so an interrupted run keeps its work."""
     LP.mkdir(parents=True, exist_ok=True)
-    for name, df, key in (("sb_games", g, ["GameId"]), ("sb_players", p, ["GameId", "Side", "Role", "Link"])):
-        if df.empty:
-            print(f"{name}: no rows")
-            continue
-        df["DateTime_UTC"] = pd.to_datetime(df["DateTime_UTC"], utc=True, errors="coerce")
-        f = LP / f"{name}.parquet"
-        if f.exists():
-            df = pd.concat([pd.read_parquet(f), df], ignore_index=True)
-        df = df.drop_duplicates(key, keep="last").sort_values(["DateTime_UTC", "GameId"])
-        df.to_parquet(f, index=False)
-        print(f"{name}: {len(df):,} rows, {df['DateTime_UTC'].min()} .. {df['DateTime_UTC'].max()}")
+    t = pd.Timestamp(since, tz="UTC")
+    end = pd.Timestamp(until, tz="UTC") if until else pd.Timestamp.now(tz="UTC") + pd.Timedelta(days=1)
+    while t < end:
+        t2 = min(t + pd.Timedelta(days=chunk_days), end)
+        w = f"DateTime_UTC >= '{t:%Y-%m-%d %H:%M:%S}' AND DateTime_UTC < '{t2:%Y-%m-%d %H:%M:%S}'"
+        g = _norm_cols(pd.DataFrame(cargo("ScoreboardGames", GAME_FIELDS, where=w, order_by="DateTime_UTC,GameId")))
+        p = _norm_cols(pd.DataFrame(cargo("ScoreboardPlayers", PLAYER_FIELDS, where=w,
+                                          order_by="DateTime_UTC,GameId,Side,Role")))
+        _save("sb_games", g, ["GameId"])
+        _save("sb_players", p, ["GameId", "Side", "Role", "Link"])
+        print(f"{t:%Y-%m-%d}..{t2:%Y-%m-%d}: {len(g)} games, {len(p)} player rows", flush=True)
+        t = t2
 
 
 # ----------------------------------------------------------------------------- matching
@@ -246,7 +256,7 @@ def to_oe_rows(lg: pd.DataFrame, lp_p: pd.DataFrame, maps: dict, og: pd.DataFram
 
 
 def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
-         until: pd.Timestamp | None = None, write: bool = True) -> pd.DataFrame:
+         until: pd.Timestamp | None = None, write: bool = True, exclude_oe: bool = True) -> pd.DataFrame:
     """OE-format rows for Leaguepedia games that OE does not have, started after `after`
     (default: 2 days before the last OE game) and before `until`."""
     og = oe_games()
@@ -254,16 +264,23 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
     mf = LP / "bridge_maps.json"
     if maps_before:
         maps = build_maps(maps_before)
-    elif mf.exists():
+    elif mf.exists() and (pd.Timestamp.now().timestamp() - mf.stat().st_mtime) < 7 * 86400:
         maps = json.loads(mf.read_text(encoding="utf-8"))
-    else:
+    else:  # rebuilt weekly from every Leaguepedia game OE also has, up to `after`
         maps = build_maps(str(after.date()))
         mf.write_text(json.dumps(maps), encoding="utf-8")
     lg = lp_games()
     lg = lg[lg["DateTime_UTC"] >= after]
+    # Only competitions OE covers (their tournament token was matched to an OE league);
+    # Leaguepedia also lists events OE never has (national-team cups, lower divisions, shows).
+    cover = lg["OverviewPage"].map(_league_token).isin(set(maps["league"]))
+    if (~cover).any():
+        print(f"bridge: skipping {(~cover).sum()} games from competitions OE does not cover: "
+              f"{sorted(lg.loc[~cover, 'OverviewPage'].str.split('/').str[0].unique())[:8]}")
+    lg = lg[cover]
     if until is not None:
         lg = lg[lg["DateTime_UTC"] < until]
-    in_oe = set(match_games(lg, og[og["date"] >= after - pd.Timedelta(hours=MATCH_HOURS)])["GameId"])
+    in_oe = set(match_games(lg, og[og["date"] >= after - pd.Timedelta(hours=MATCH_HOURS)])["GameId"]) if exclude_oe else set()
     lg = lg[~lg["GameId"].isin(in_oe)]
     lp_p = pd.read_parquet(LP / "sb_players.parquet")
     lp_p = lp_p[lp_p["GameId"].isin(lg["GameId"])]
@@ -282,9 +299,84 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
     return out
 
 
+def _processed(raw: pd.DataFrame):
+    """OE-format raw rows -> (team_games, player_games, games) with the lolbot.data builders."""
+    from lolbot import data
+    raw = raw.copy()
+    raw["date"] = pd.to_datetime(raw["date"], utc=True)
+    raw["gameid"] = raw["gameid"].astype(str)
+    tg = data.build_team_games(raw)
+    pg = data.build_player_games(raw, set(tg["gameid"]))
+    games = data.build_games(tg, pg)
+    tg = tg.merge(games[["gameid", "series_id"]], on="gameid", how="left")
+    return tg, pg, games
+
+
+def validate(start: str, days: int, lag: int) -> pd.DataFrame:
+    """Paired test on series played in [start, start + days): predictions with fresh OE,
+    with OE `lag` days stale, and with stale OE + Leaguepedia bridge rows for the missing
+    days. Maps come only from games before start - lag."""
+    from lolbot.evaluate import scores
+    from lolbot.lineups import player_states
+    from lolbot.live import calibrators, features_for, final_model, predict
+    d0 = pd.Timestamp(start, tz="UTC")
+    games = pd.read_parquet(PROC / "games.parquet")
+    tg = pd.read_parquet(PROC / "team_games.parquet")
+    pg = pd.read_parquet(PROC / "player_games.parquet")
+    gf = pd.read_parquet(PROC / "game_features.parquet")
+    series = pd.read_parquet(PROC / "series.parquet")
+    series = series[series["best_of"].isin([1, 3, 5]) & series["a_win"].notna()]
+    br = rows(after=d0 - pd.Timedelta(days=lag), maps_before=str((d0 - pd.Timedelta(days=lag)).date()),
+              until=d0 + pd.Timedelta(days=days), write=False, exclude_oe=False)
+    btg, bpg, bgames = _processed(br)
+    model = final_model(d0, gf)
+    platt, shape = calibrators()
+    out = []
+    for i in range(days):
+        day = d0 + pd.Timedelta(days=i)
+        cut = day - pd.Timedelta(days=lag)
+        tgt = series[(series["start"] >= day) & (series["start"] < day + pd.Timedelta(days=1))].reset_index(drop=True)
+        if tgt.empty:
+            continue
+        mu = tgt[["team_a", "team_b", "start", "best_of", "league"]]
+        variants = {
+            "fresh": (games[games["date"] < day], tg[tg["date"] < day], pg[pg["date"] < day]),
+            "stale": (games[games["date"] < cut], tg[tg["date"] < cut], pg[pg["date"] < cut]),
+            "bridge": (pd.concat([games[games["date"] < cut], bgames[(bgames["date"] >= cut) & (bgames["date"] < day)]], ignore_index=True),
+                       pd.concat([tg[tg["date"] < cut], btg[(btg["date"] >= cut) & (btg["date"] < day)]], ignore_index=True),
+                       pd.concat([pg[pg["date"] < cut], bpg[(bpg["date"] >= cut) & (bpg["date"] < day)]], ignore_index=True)),
+        }
+        for name, (g_, t_, p_) in variants.items():
+            g_ = g_.sort_values(["date", "gameid"], kind="stable").reset_index(drop=True)
+            feats = features_for(mu, day, g_, t_, p_, states=player_states(p_))
+            pr = predict(feats, model, platt, shape)
+            out.append(tgt[["series_id", "start", "league", "best_of", "a_win"]].assign(
+                variant=name, p_series=pr["p_series_a"].to_numpy(), day=day))
+        nb = bgames[(bgames["date"] >= cut) & (bgames["date"] < day)]["gameid"].nunique()
+        no = games[(games["date"] >= cut) & (games["date"] < day)]["gameid"].nunique()
+        print(f"{day:%Y-%m-%d}: {len(tgt)} series; missing days have {no} OE games, bridge supplies {nb}", flush=True)
+    res = pd.concat(out, ignore_index=True)
+    res.to_parquet(PROC / f"bridge_validate_{start}_{days}d_lag{lag}.parquet", index=False)
+    eps = 1e-6
+    ll = lambda y, p: -(y * np.log(np.clip(p, eps, 1 - eps)) + (1 - y) * np.log(np.clip(1 - p, eps, 1 - eps)))
+    piv = res.pivot_table(index="series_id", columns="variant", values="p_series")
+    y = res.drop_duplicates("series_id").set_index("series_id")["a_win"].loc[piv.index]
+    print(f"\n{len(piv)} series, lag {lag} days")
+    for v in ("fresh", "stale", "bridge"):
+        d = ll(y, piv[v]) - ll(y, piv["fresh"])
+        print(f"  {v:6s} {scores(y, piv[v])}  vs fresh {d.mean():+.4f} (se {d.std() / np.sqrt(len(d)):.4f})")
+    d = ll(y, piv["bridge"]) - ll(y, piv["stale"])
+    print(f"  bridge vs stale {d.mean():+.4f} (se {d.std() / np.sqrt(len(d)):.4f}); share of the staleness "
+          f"cost recovered {(ll(y, piv['stale']) - ll(y, piv['bridge'])).mean() / max(1e-9, (ll(y, piv['stale']) - ll(y, piv['fresh'])).mean()):.0%}")
+    return res
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["fetch", "maps", "rows"])
+    ap.add_argument("cmd", choices=["fetch", "maps", "rows", "validate"])
+    ap.add_argument("--start", default="2026-07-01")
+    ap.add_argument("--days", type=int, default=21)
+    ap.add_argument("--lag", type=int, default=3)
     ap.add_argument("--since")
     ap.add_argument("--until")
     ap.add_argument("--before")
@@ -296,6 +388,8 @@ def main(argv=None) -> int:
         before = a.before or pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d")
         maps = build_maps(before)
         (LP / "bridge_maps.json").write_text(json.dumps(maps), encoding="utf-8")
+    elif a.cmd == "validate":
+        validate(a.start, a.days, a.lag)
     else:
         rows()
     return 0

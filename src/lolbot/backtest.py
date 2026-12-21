@@ -5,6 +5,8 @@ For every market matched to an OE series (lolbot.matching) in the test window:
     and no older than --max-stale hours;
   * Kalshi uses real yes bid/ask (buy at ask, plus Kalshi's taker fee);
   * Polymarket history has only a mid/last price, so buying costs price + --poly-spread.
+  * Polymarket US ("polyus") history has the YES and NO asks; buying costs the ask plus the
+    taker fee 0.11 * p * (1 - p) (lolbot.polyus.taker_fee).
 
 Reports:
   1. Accuracy of market vs model on the same series (log loss, Brier).
@@ -121,6 +123,19 @@ def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: floa
         pp["p_mkt"] = pp["price_0"]
         pp["bid"], pp["ask"], pp["spread"] = np.nan, np.nan, np.nan
         out.append(pp)
+    u = mt[mt["venue"] == "polyus"]
+    if len(u) and (MK / "polyus_prices.parquet").exists():
+        from lolbot.polyus import taker_fee
+        pr = pd.read_parquet(MK / "polyus_prices.parquet")
+        pr = pr[(pr["yes_ask"] > 0) & (pr["yes_ask"] < 1) & (pr["no_ask"] > 0) & (pr["no_ask"] < 1)
+                & (pr["yes_ask"] + pr["no_ask"] - 1 <= 0.15)]  # empty-book quotes are not prices
+        up = last_before(pr[["market", "ts", "yes_ask", "no_ask"]], "market", u, stale)
+        up["ask"], up["bid"] = up["yes_ask"], 1 - up["no_ask"]
+        up["p_mkt"] = (up["ask"] + up["bid"]) / 2
+        up["spread"] = up["ask"] - up["bid"]
+        up["buy_cost"] = up["yes_ask"] + taker_fee(up["yes_ask"])
+        up["buy_cost_no"] = up["no_ask"] + taker_fee(up["no_ask"])
+        out.append(up)
     if not out:
         return pd.DataFrame()
     rows = pd.concat(out, ignore_index=True)
@@ -210,7 +225,11 @@ def make_bets(rows: pd.DataFrame, poly_spread: float, poly_fee: float,
     for r in rows.itertuples(index=False):
         p = getattr(r, prob_col)
         m = r.market if has_mkt else None
-        if r.venue.startswith("kalshi"):
+        if r.venue == "polyus":
+            # Polymarket US: buy YES (team 0) at the YES ask or NO (team 1) at the NO ask, + fee.
+            bets.append((r.venue, r.series_id, r.start, r.league, p, r.buy_cost, r.won, m, 0, r.p_mkt))
+            bets.append((r.venue, r.series_id, r.start, r.league, 1 - p, r.buy_cost_no, 1 - r.won, m, 1, 1 - r.p_mkt))
+        elif r.venue.startswith("kalshi"):
             # Each Kalshi row is one buyable contract (a team's YES, or for totals the
             # YES or NO side) with its own cost.
             bets.append((r.venue, r.series_id, r.start, r.league, p, r.buy_cost, r.won, m, 0, r.p_mkt))

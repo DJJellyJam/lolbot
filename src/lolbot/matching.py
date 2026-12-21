@@ -166,6 +166,18 @@ def poly_rows(p: pd.DataFrame) -> pd.DataFrame:
     })
 
 
+def polyus_rows(p: pd.DataFrame) -> pd.DataFrame:
+    """Polymarket US match-winner markets (lolbot.polyus); YES = team_0 (the long side)."""
+    st = p["settlement"]
+    return pd.DataFrame({
+        "venue": "polyus", "market": p["market"].astype(str), "event": p["event_slug"],
+        "team": p["team_0"].str.strip(), "opponent": p["team_1"].str.strip(),
+        "time": p["event_start"].fillna(p["game_start"]),
+        "result": np.where(st >= 0.99, "yes", np.where(st <= 0.01, "no", "other")),
+        "volume": p["volume"], "event_title": p["event_title"],
+    })
+
+
 def main() -> int:
     series = pd.read_parquet(PROC / "series.parquet")
     set_token_df(pd.concat([series["team_a_name"], series["team_b_name"]]).dropna().unique())
@@ -179,6 +191,8 @@ def main() -> int:
         frames.append(kalshi_events(k))
     if (MK / "poly_markets.parquet").exists():
         frames.append(poly_rows(pd.read_parquet(MK / "poly_markets.parquet")))
+    if (MK / "polyus_markets.parquet").exists():
+        frames.append(polyus_rows(pd.read_parquet(MK / "polyus_markets.parquet")))
     mk = pd.concat(frames, ignore_index=True)
     mk["time"] = pd.to_datetime(mk["time"], utc=True)
 
