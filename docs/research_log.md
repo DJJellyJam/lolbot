@@ -1013,3 +1013,31 @@ API fee θ 0.0695. There are 1,196 series with quotes on both venues.
   Nothing here can be acted on until the depth snapshots show whether those quotes had
   size. When they appear, they look more like a signal (the lagging venue is wrong) than
   like arbitrage. That overlaps with H19.
+
+### H22 stand-in rows without early-game diffs (`lp_bridge validate --start 2026-08-01 --days 61 --lag 3`)
+Paired, 1,016 series, OE 3 days stale. Names are matched from all of Jan–Jul 2026 (as in
+live use): teams 96.0%, players 91.7% mapped. The stand-in supplied the missing OE games.
+
+| Variant | Log loss | ECE | vs fresh (se) | Staleness cost recovered: all / major (274) / minor (742) |
+|---|---|---|---|---|
+| fresh OE | 0.5788 | 0.032 | — | — |
+| stale OE | 0.5948 | 0.045 | +0.0161 (0.0060) | 0% |
+| **stand-in, current (diffs carried forward)** | 0.5868 | 0.041 | +0.0081 (0.0038) | **50% / 56% / 47%** |
+| stand-in, model without the 14 inputs (c) | 0.5874 | 0.041 | +0.0086 (0.0039) | 46% / 74% / 34% |
+| stand-in, masked-trained model, inputs blanked (a) | 0.5888 | 0.036 | +0.0100 (0.0040) | 38% / 61% / 27% |
+
+- How the missing inputs are handled now: 14 inputs, 11.6% of the model's gain
+  (gold/XP/CS diffs at 10/15/20, first blood/dragon/herald/tower/baron, control wards,
+  player gold/XP/CS diffs at 15). They are NaN in stand-in rows. The exponentially weighted
+  form skips NaN, so they keep the value from the team's or player's last OE game.
+- Neither alternative beats the current handling overall. Without the 14 inputs it does
+  better on major leagues (74% vs 56%) but worse on minor ones. The masked model is better
+  calibrated (ECE 0.036) but has worse log loss. All differences are within one standard
+  error. **H22 rejected: keep the current carry-forward.**
+- Full-season name matching doubled the recovered share, from 24% (June–July names, same
+  window) to 50%. Minor leagues are now at 47%. The earlier shortfall was name matching,
+  not the missing stats.
+- Remaining gap: the stand-in still costs +0.008 vs fresh OE. Part of that is the 3–4% of
+  unmapped teams and 8% of unmapped players. Competitions Leaguepedia names differently
+  from OE are skipped as "not covered", e.g. "2026 Season World Championship". Worth fixing
+  before Worlds 2027.
