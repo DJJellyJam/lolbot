@@ -255,6 +255,51 @@ def to_oe_rows(lg: pd.DataFrame, lp_p: pd.DataFrame, maps: dict, og: pd.DataFram
     return out
 
 
+def name_fallbacks(maps: dict, lg: pd.DataFrame, lp_p: pd.DataFrame, og: pd.DataFrame,
+                   asof: pd.Timestamp) -> dict:
+    """Map Leaguepedia teams / players that the champion-matched maps miss by name, using
+    only OE games before `asof` (last 365 days): a team by normalized name (exact, else a
+    unique similarity >= 0.9), a player by name within the mapped team, else by a name
+    that is unique among OE players."""
+    from lolbot.matching import norm, sim
+    maps = {**maps, "team": dict(maps["team"]), "player": dict(maps["player"])}
+    recent = og[(og["date"] < asof) & (og["date"] >= asof - pd.Timedelta(days=365))]
+    names = pd.concat([recent[["blue_name", "blue_key"]].set_axis(["name", "key"], axis=1),
+                       recent[["red_name", "red_key"]].set_axis(["name", "key"], axis=1)]).dropna()
+    names["n"] = names["name"].map(norm)
+    by_norm = names.groupby("n")["key"].agg(lambda s: s.value_counts().index[0])
+    n_team = 0
+    for t in pd.unique(pd.concat([lg["Team1"], lg["Team2"]]).dropna()):
+        if t in maps["team"]:
+            continue
+        k = by_norm.get(norm(t))
+        if k is None:
+            nt = norm(t)
+            sc = sorted(((sim(nt, nm), key) for nm, key in by_norm.items() if nm), reverse=True)[:2]
+            if sc and sc[0][0] >= 0.9 and (len(sc) < 2 or sc[0][1] == sc[1][1] or sc[1][0] < 0.9):
+                k = sc[0][1]
+        if k is not None:
+            maps["team"][t] = k
+            n_team += 1
+    pg = pd.read_parquet(PROC / "player_games.parquet", columns=["date", "team_key", "playername", "player_key"])
+    pg = pg[(pg["date"] < asof) & (pg["date"] >= asof - pd.Timedelta(days=365))].dropna(subset=["playername"])
+    pg["pn"] = pg["playername"].str.strip().str.lower()
+    by_team = pg.groupby(["team_key", "pn"])["player_key"].agg(lambda s: s.value_counts().index[0]).to_dict()
+    uniq = pg.groupby("pn")["player_key"].nunique()
+    by_name = pg[pg["pn"].isin(uniq[uniq == 1].index)].groupby("pn")["player_key"].first().to_dict()
+    n_pl = 0
+    for r in lp_p[["Link", "Name", "Team"]].drop_duplicates().itertuples(index=False):
+        if r.Link in maps["player"] or not isinstance(r.Name, str):
+            continue
+        pn = r.Name.strip().lower()
+        k = by_team.get((maps["team"].get(r.Team), pn)) or by_name.get(pn)
+        if k:
+            maps["player"][r.Link] = k
+            n_pl += 1
+    print(f"bridge: name fallbacks mapped {n_team} more teams and {n_pl} more players")
+    return maps
+
+
 def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
          until: pd.Timestamp | None = None, write: bool = True, exclude_oe: bool = True) -> pd.DataFrame:
     """OE-format rows for Leaguepedia games that OE does not have, started after `after`
@@ -284,6 +329,7 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
     lg = lg[~lg["GameId"].isin(in_oe)]
     lp_p = pd.read_parquet(LP / "sb_players.parquet")
     lp_p = lp_p[lp_p["GameId"].isin(lg["GameId"])]
+    maps = name_fallbacks(maps, lg, lp_p, og, after)
     out = to_oe_rows(lg, lp_p, maps, og)
     n_games = out["gameid"].nunique() if len(out) else 0
     if len(out):

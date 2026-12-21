@@ -325,6 +325,12 @@ def write_strategy(rows_file: str = f"backtest_rows_{CALIB_SOURCE}.parquet", min
         strat["venues"][venue] = {"w_market": float(lr.coef_[0][0]), "w_model": float(lr.coef_[0][1]),
                                   "scope": best[0], "min_edge": best[1],
                                   "hist_roi": round(best[2], 4), "hist_bets": best[3]}
+    if "polyus" in strat["venues"] and "kalshi" in strat["venues"]:
+        # Polymarket US has only Apr-Nov 2026 history: use the Kalshi rule rather than a rule
+        # picked on its own short history (its own blend weights are kept).
+        k = strat["venues"]["kalshi"]
+        strat["venues"]["polyus"].update(scope=k["scope"], min_edge=k["min_edge"], rule_from="kalshi",
+                                         hist_roi=None, hist_bets=None)
     PAPER.mkdir(parents=True, exist_ok=True)
     (PAPER / "strategy.json").write_text(json.dumps(strat, indent=2), encoding="utf-8")
     print(json.dumps(strat, indent=2))
@@ -396,6 +402,37 @@ def open_polymarket() -> pd.DataFrame:
                              "team": outs[0], "opponent": outs[1], "league_text": mm.group(4),
                              "start": start, "p_mkt": px[0], "bid": float(bid) if bid else np.nan,
                              "ask": float(ask) if ask else np.nan, "best_of": int(mm.group(3))})
+        if len(evs) < 50:
+            break
+        offset += 50
+    return pd.DataFrame(rows)
+
+
+def open_polyus() -> pd.DataFrame:
+    """Polymarket US open LoL match markets with best bid/ask of the long (YES) side."""
+    rows, offset = [], 0
+    base = "https://gateway.polymarket.us"
+    while offset <= 5000:
+        evs = _get(f"{base}/v1/events", {"seriesId": 33, "closed": "false", "limit": 50, "offset": offset}).get("events", [])
+        for e in evs:
+            for m in e.get("markets") or []:
+                if m.get("sportsMarketType") not in ("esports_match_winner", "moneyline") or m.get("closed"):
+                    continue
+                sides = m.get("marketSides") or []
+                lo = [x.get("description") for x in sides if x.get("long")]
+                sh = [x.get("description") for x in sides if not x.get("long")]
+                if not lo or not sh:
+                    continue
+                try:
+                    b = _get(f"{base}/v1/markets/{m['slug']}/bbo").get("marketData", {})
+                    bid = float((b.get("bestBid") or {}).get("value") or "nan")
+                    ask = float((b.get("bestAsk") or {}).get("value") or "nan")
+                except Exception:
+                    bid = ask = np.nan
+                start = pd.to_datetime(e.get("startTime") or m.get("gameStartTime") or e.get("startDate"), utc=True, errors="coerce")
+                rows.append({"venue": "polyus", "market": m["slug"], "event": e.get("slug"), "team": lo[0],
+                             "opponent": sh[0], "league_text": None, "start": start, "bid": bid, "ask": ask,
+                             "p_mkt": (bid + ask) / 2, "best_of": None})
         if len(evs) < 50:
             break
         offset += 50
@@ -511,7 +548,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
               f"Refresh it (and rerun lolbot.data / features) before trusting predictions.")
     mk = []
     sources = (("simulated kalshi", lambda: simulated_markets(now)),) if simulate else (
-        ("kalshi", open_kalshi), ("polymarket", open_polymarket))
+        ("kalshi", open_kalshi), ("polymarket", open_polymarket), ("polymarket_us", open_polyus))
     for name, fn in sources:
         try:
             mk.append(fn())
@@ -581,10 +618,15 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
         s = strat.get(r.venue)
         if s is None:
             continue
-        mid = (r.bid + r.ask) / 2 if r.venue == "kalshi" else (getattr(r, "p_mkt", np.nan))
+        mid = (r.bid + r.ask) / 2 if r.venue in ("kalshi", "polyus") else (getattr(r, "p_mkt", np.nan))
         p_bl = 1 / (1 + np.exp(-(s["w_market"] * L(mid) + s["w_model"] * L(r.p_model))))
         if r.venue == "kalshi":
             sides = [(r.team, p_bl, r.ask + float(kalshi_fee(np.array([r.ask]))[0]))]
+        elif r.venue == "polyus":
+            from lolbot.polyus import taker_fee
+            if not (r.ask - r.bid <= 0.15):  # empty or one-sided book: no executable price
+                continue
+            sides = [(r.team, p_bl, r.ask + taker_fee(r.ask)), (r.opponent, 1 - p_bl, (1 - r.bid) + taker_fee(1 - r.bid))]
         else:
             ask0 = r.ask if pd.notna(r.ask) else mid + 0.01
             ask1 = (1 - r.bid) if pd.notna(r.bid) else (1 - mid) + 0.01
@@ -641,6 +683,10 @@ def settle() -> None:
                 m = _get(f"https://api.elections.kalshi.com/trade-api/v2/markets/{p['market']}")["market"]
                 if m.get("result") in ("yes", "no"):
                     won = 1.0 if m["result"] == "yes" else 0.0
+            elif p["venue"] == "polyus":
+                st = _get(f"https://gateway.polymarket.us/v1/markets/{p['market']}/settlement").get("settlement")
+                if st in (0, 1, 0.0, 1.0):
+                    won = float(st) if p["outcome_index"] == 0 else 1.0 - float(st)
             else:
                 m = _get(f"https://gamma-api.polymarket.com/markets/{p['market']}")
                 if m.get("closed"):
