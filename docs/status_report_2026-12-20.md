@@ -1,8 +1,16 @@
 # lolbot: status report for review
 
-**Date:** 2026-12-20
+**Date:** 2026-12-21 (updated; first version 2026-12-20)
 **Purpose:** research a model that estimates win probabilities for professional League of Legends matches and compares them with prediction-market prices (Kalshi and Polymarket), to find betting edges.
 **Status:** research and paper-trading tooling only. No orders have ever been placed.
+
+**What changed since the first version (2026-12-20):**
+- **Robustness review (part A).** A side leak was found and fixed. Fees were verified from Kalshi's public API. Closing-line value and horse-race tests were added, along with breakdowns of where the profit comes from.
+- **New variables (part B, hypotheses written before testing).** Roster-adjusted lineups (H1) and patch adaptation (H4) were adopted. The adopted model is `trpr`, and its honest version is `trprroster`. The other pre-match variables tested (H2, H3, H5–H12) were dropped.
+- **Draft research (H13, H14).** A post-draft model adds a little; its patch strength of the picked champions is kept. Kalshi prices during the draft were tested on new 1-minute data (H14): no betting edge.
+- **Downloads complete.** Kalshi 1-minute map candles, all Polymarket prop and per-game price history, and the Leaguepedia rosters, schedules and coach moves.
+- **Other market types re-tested.** Polymarket handicaps, games totals, per-game winners, first blood and kills were all run with the honest model. A second leak was found and fixed (3-hour price buckets). The Polymarket results that remain are not credible without order-book data.
+- **Live pipeline.** Freshness and season-opener guards, an end-to-end replay of archived prices, and a daily update routine.
 
 ## 1. Ground rules and environment
 
@@ -15,6 +23,7 @@
   - Settings are tuned on 2024–2025 (validation).
   - 2026 is the test window.
   - The models are retrained every month on all games before that month.
+  - **Since part B:** a new variable is kept only if it improves 2024–25 walk-forward series log loss *and* calibration with honest lineups. It must also not make 2026 Kalshi closing-line value worse. Each hypothesis was written down before it was tested.
 
 ## 2. Data
 
@@ -24,16 +33,19 @@
 | Kalshi (public API) | KXLOLGAME series winner | 5,942 markets |
 | | KXLOLMAP per-game winner | 10,518 markets |
 | | KXLOLTOTALMAPS "over N.5 games" | 2,814 markets |
-| | Price history | ~964k hourly candles (bid/ask/last/traded high-low). Prices exist only from late Oct 2025. |
+| | Hourly price history | ~964k candles (bid/ask/last/traded high-low). Prices exist only from late Oct 2025. |
+| | **1-minute candles for per-game (map) markets** (new) | 645,210 candles for 9,846 matched markets, from 60 min before to 10 min after each game's start |
 | Polymarket (Gamma + data-api) | Match-winner markets | 3,795 |
-| | Other types: handicap, games total, per-game winner, first blood, total kills | 41,990 listed, 34,049 ever traded. Download in progress. |
-| | Price resolution | 15-minute buckets for newer match-winner markets; only 3-hour buckets for prop and per-game markets. |
-| Leaguepedia (public Cargo API) | Roster changes, match schedules, game lineups | Roster download in progress. Anonymous use is heavily rate-limited, so it waits about 10 seconds between requests. |
+| | Other types: handicap, games total, per-game winner, first blood, total kills | 41,990 listed; **download complete**: 383,851 price points |
+| | Price resolution | 15-minute buckets for newer match-winner markets. For props and per-game markets, mostly 5-minute, 30-minute or **3-hour** buckets. This is a mid or last-trade series, not an order book. |
+| Leaguepedia (public Cargo API) | Roster changes, 2027 tournament rosters, match schedules, coach moves (7,501 since mid-2023), team redirects | **Complete.** Anonymous use is heavily rate-limited, so it waits about 10 seconds between requests. |
+| Live price snapshots (`price_logger`) | Order-book snapshots of open markets | **None yet.** The Task Scheduler task was never registered, so `data/prices/` is empty. |
 
 **Team mapping:** markets are linked to OE series by fuzzy team-name matching within ±48 hours (custom similarity, rare-word and academy-suffix rules).
 - 94.7% of markets were matched on each venue.
 - Where a matched market has settled, its result agrees with OE's 99.8–99.9% of the time.
 - 9,866 per-game markets checked against the actual game winner agree 100%.
+- Polymarket first-blood and kills markets agree with OE results 99.6% and 100% of the time.
 - Ambiguous matches (1–2%) are excluded.
 
 **Checks for information leaking from the future:**
@@ -41,11 +53,12 @@
 - Prices are taken strictly before the cutoff, with a maximum staleness.
 - Polymarket buckets are timestamped at the bucket's end.
 - When betting early, any series where either team played in between is dropped.
-- For later games in a series, only prices recorded after the previous game ended are used.
+- For later games in a series, the **whole price bucket** must start after the previous game ended. This was fixed on 2026-12-21: before, only the bucket's end was checked, so a 3-hour bucket could carry a price set before a result the model already knew.
+- **Side leak (fixed 2026-12-20):** the series calibration had an intercept that learned "the game-1 blue side wins more often". Game-1 sides aren't known hours ahead, so calibration is now side-neutral. See section 5.
 
 ## 3. How it was built
 
-1. **Setup.** Project layout, the OE downloader, and a price logger (built but deliberately not scheduled; the user decided to wait).
+1. **Setup.** Project layout, the OE downloader, and a price logger (built but still not scheduled; the user decided to wait).
 2. **Processed tables** (`data.py`). Team-games, player-games, games, and series inferred from game-ID prefixes or team pair plus an 8-hour gap. Best-of format is inferred from the winner's game count.
 3. **Ratings.**
    - Plain Elo (`elo.py`).
@@ -58,15 +71,20 @@
      - the hybrid rating gap, constrained so a higher rating can only help.
    - **Side:** predictions are made side-neutral by averaging with the side-swapped prediction.
    - **Retraining:** monthly from 2024, with the tree count fixed by early stopping on 2024–25 (257 trees).
-   - **Series odds:** series probability comes from the per-game probability via the independent-games formula, then a per-best-of calibration fitted on 2024–25.
-5. **Market data and matching** (`market_history.py`, `matching.py`), as described in section 2.
-6. **Backtest** (`backtest.py`).
-   - **Prices:** Kalshi bets are bought at the ask plus the real taker fee, ceil(0.07·P·(1−P)). Polymarket bets cost the price plus an *assumed* 1¢.
+   - **Series odds:** series probability comes from the per-game probability via the independent-games formula, then a per-best-of calibration fitted on 2024–25. That calibration is now **side-neutral**: it is fitted on both orientations with no intercept.
+5. **Honest lineups** (`lineups.py`).
+   - **Previous lineup** (`gbmlast`): each series' first game is re-predicted with each team's lineup from its previous game.
+   - **Roster-adjusted** (`--mode roster`, H1, adopted): applies Leaguepedia roster moves announced at least 24 hours before the bet.
+6. **Adopted model `trpr`** = roster-adjusted lineups (H1) + patch adaptation (H4, `extra_features.py patch`). H4 tracks how a team's results compare with expectation in the first games after a patch change. The honest version used for all betting figures is `trprroster`.
+7. **Market data and matching** (`market_history.py`, `matching.py`), as described in section 2.
+8. **Backtest** (`backtest.py`, `ext_backtest.py`).
+   - **Prices:** Kalshi bets are bought at the ask plus the real taker fee, ceil(0.07·P·(1−P)), verified from Kalshi's public series API. Polymarket bets cost the price plus an *assumed* 1¢.
    - **Blend:** model and market are combined by a logistic regression on logit(market) and logit(model), with no intercept.
    - **Rolling test:** each month, the blend weights, edge threshold and league scope (all vs minor) are chosen from earlier months only, and bets are placed only in that month. One bet per series.
    - **Reporting:** bootstrap 90% intervals and a quarter-Kelly bankroll simulation (5% cap per bet).
-7. **Profit research** (sections 4–6): bet timing, per-game markets, series shape, props, limit orders, and the lineup-information audit.
-8. **Live tooling** (`live.py`): predictions for matches not yet played, a frozen strategy file, a paper-trading log, and settlement.
+9. **Robustness tooling** (`robustness.py`): closing-line value, horse race, profit breakdowns, blend calibration, integrity filters.
+10. **Draft models** (`draft.py`, `draft_post.py`, `draft_window.py`): ban and champion-pool variables, a post-draft per-game model, and the draft-window price analysis.
+11. **Live tooling** (`live.py`, `freshness.py`, `identity.py`, `scripts/update_daily.ps1`): predictions for matches not yet played, a frozen strategy file, a paper-trading log, settlement, data-freshness and season-opener guards, and 2027 team identity.
 
 ## 4. Win-model accuracy (2026 test, series log loss, lower is better)
 
@@ -76,20 +94,39 @@
 | Hybrid player+team Elo | 0.5613 | 0.5954 |
 | LightGBM, team form only | 0.5515 | 0.5827 |
 | + player form, experience, roster continuity | 0.5471 | 0.5825 |
-| **+ monthly retraining (current model, `gbm`)** | **0.5441** | **0.5772** |
+| + monthly retraining (`gbm`, actual lineups) | 0.5441 | 0.5772 |
 | + recency weighting (half-life 365 / 730 days) | 0.5449 / 0.5433 | 0.5788 / 0.5777 |
 | + per-position player features and tuned settings | 0.5438 | 0.5789 |
 | + champion-pool × current-patch strength (empirical patch effect) | 0.5439 | 0.5774 |
 
-- **Current model, other metrics:** 71.6% series accuracy, game-level log loss 0.5985, calibration error about 1.2%.
-- **Settings search:** 36 LightGBM settings scored on 2024–25 all came out essentially tied.
-- **Conclusion:** the win model looks saturated on OE data. The last three additions are kept in the code but switched off.
+**With honest lineups** (what a live system knows hours before the match):
+
+| Model | 2026 series log loss | Accuracy | 2024–25 gate |
+|---|---|---|---|
+| Previous lineup, side-neutral (`gbmlastN` = `trbaselast`) | 0.5646 | 70.4% | 0.5757 |
+| + roster-adjusted lineups (H1, `trbaseroster`) | 0.5577 | 70.8% | 0.5720 (t −2.8) |
+| **+ patch adaptation (H4, `trprroster`, adopted)** | **0.5574** | **70.9%** | **0.5710** (t −4.1 vs H1 alone) |
+| Actual lineups, same features (`trpr`), for reference | 0.5441 | 72.1% | |
+
+- **Roster moves recover about a third** of the gap between previous and actual lineups. Announced moves explain only 3.1% of first-game lineups, while 25.7% actually differ: most changes are substitutes and benchings decided late.
+- **Dropped variables (no gain on the 2024–25 gate):**
+  - H2 season-start rating reset;
+  - H3 region-adjusted transfers ("movers"), despite a +2-point residual diagnostic;
+  - H5 schedule and travel;
+  - H6 and H6b blue side by patch or by game number;
+  - H7 Fearless pool depth;
+  - H9 coaching changes;
+  - H10 ban absorption;
+  - H11 ban resilience;
+  - H12 meta-weighted pool depth.
+- **H8** (does the Leaguepedia schedule reveal the game-1 blue side?): no. The listed Team1 is the game-1 blue side only 49.1% of the time, so the side intercept stays off.
+- **Post-draft model (H13).** Per game, the patch strength of the champions actually picked improves on the pre-draft probability: 2024–25 −0.0013 log loss (t −4.0), 2026 −0.0017 (t −3.2). Proficiency on the picked champion and bans add nothing. The gain is small: 0.6068 → 0.6056 per game.
 
 ## 5. Betting results
 
-All figures are 2026 rolling month-by-month tests. Unless marked otherwise, the model saw each game's **actual** lineup.
+All figures are 2026 rolling month-by-month tests.
 
-### Series winner, by hours before the start
+### Series winner, actual lineups (`gbm`, upper bound, NOT achievable live)
 
 | Hours early | Kalshi bets | Kalshi return [90% range] | Polymarket bets | Polymarket return [90% range] |
 |---|---|---|---|---|
@@ -99,23 +136,15 @@ All figures are 2026 rolling month-by-month tests. Unless marked otherwise, the 
 | 24 | 125 | +13.8% [−1.3, +28.1] | 103 | +33.0% [+19.2, +46.2] |
 | 36 | 140 | +17.3% [+6.0, +28.6] | 78 | +46.3% [+33.5, +58.8] |
 
-**Accuracy against Kalshi:** the market's accuracy gets worse the earlier you look, while the model's doesn't.
+### The lineup audit
 
-| Hours early | Market log loss | Model log loss |
-|---|---|---|
-| 0 | 0.552 | 0.568 |
-| 6 | 0.562 | 0.564 |
-| 24 | 0.570 | 0.554 |
-
-### The lineup audit (most important)
-
-The figures above give the model each game's actual lineup, which isn't known hours before the match. `lineups.py` re-predicts every series' first game using each team's lineup from its **previous** game, which is what a live system knows. It uses the same monthly models (`gbmlast`). Both the player-feature and the rating recomputations were checked to reproduce the stored values exactly.
+These figures give the model each game's actual lineup, which isn't known hours before the match. Re-predicted with each team's previous lineup:
 
 | 2026 | Actual lineup (`gbm`) | Previous lineup (`gbmlast`) |
 |---|---|---|
 | Series log loss | 0.5441 | 0.5636 |
-| Kalshi, 6h early | +19.8% [+9.7, +30.0] (174 bets) | **+10.6% [−0.1, +21.0] (186 bets)** |
-| Polymarket, 6h early | +24.9% [+14.2, +36.3] | **+7.5% [−5.4, +20.2] (150 bets)** |
+| Kalshi, 6h early | +19.8% [+9.7, +30.0] (174 bets) | +10.6% [−0.1, +21.0] (186 bets) |
+| Polymarket, 6h early | +24.9% [+14.2, +36.3] | +7.5% [−5.4, +20.2] (150 bets) |
 
 **By lineup situation** (Kalshi, the same 2,550 series at every lead, log loss):
 
@@ -125,99 +154,112 @@ The figures above give the model each game's actual lineup, which isn't known ho
 | Changed within the split (377) | 0.551 | 0.536 | 0.526 | 0.514 | 0.506 |
 | Changed after a break of more than 21 days (128) | 0.607 | 0.597 | 0.600 | 0.589 | 0.603 |
 
-- **Same lineup:** the market beats the model at every lead. There's no edge there.
-- **Lineup changed mid-split:** the model with the real lineup beats the market, which only learns the lineup gradually, mostly in the final hour. **The real edge is knowing the lineup early.**
-- **Size of the effect:** about half the headline return came from lineup knowledge.
+- **Same lineup:** the market beats the model at every lead.
+- **Lineup changed mid-split:** the model with the real lineup beats the market, which learns the lineup gradually, mostly in the final hour. **The largest edge is knowing the lineup early.**
 
-**Follow-up attempts on the honest model:**
+### Honest results, step by step (Kalshi, 6h early, rolling)
 
-| Attempt | Kalshi | Polymarket | Verdict |
-|---|---|---|---|
-| Training on previous-lineup features (`gbmTlast`) | +8.5% [−2.1, +19.3] | +11.9% [−1.5, +24.0] | No gain |
-| Situation-aware blend (trust in the model varies with league, spread, longshot status, recent roster change, rest, team experience) | +5.7% [−2.4, +13.6] | +21.1% [+8.7, +32.2] | Not adopted; looks like noise after this much testing on 2026 |
+| Model | Bets | Return [90% range] | Mean CLV (t) | CLV > 0 | Polymarket (unverified) |
+|---|---|---|---|---|---|
+| Previous lineup, with side intercept (`gbmlast`) | 186 | +10.6% [−0.1, +21.0] | | | +7.5% |
+| **Side leak removed** (`gbmlastN`) | 213 | +7.1% [−3.0, +16.8] | +1.73¢ (2.8) | 61% | +3.0% |
+| + roster-adjusted lineups (`trbaseroster`) | 292 | +5.3% [−1.5, +12.4] | +1.37¢ (3.0) | 63% | +6.5% |
+| **+ patch adaptation (`trprroster`, adopted)** | 287 | **+8.3% [+1.1, +15.8]** | +1.60¢ (3.2) | 65% | +11.6% [−0.3, +23.2] |
 
-**Realistic current estimate:** roughly +5% to +12% on Kalshi series markets, with a range that reaches zero. Polymarket is less certain because its costs are assumed.
+- **Side leak.** The calibration intercept (about +2.5 points to the game-1 blue side) used information the market doesn't have. Kalshi prices the side at about zero, although game-1 blue wins 51–56% of OE series. Removing it cut the honest return from +10.6% to +7.1%.
+- **Closing-line value (CLV) is the strongest evidence of a real edge.** After a bet, the Kalshi price moves toward the model: on average 1.6–1.7¢, t about 3. The market absorbs the model's information during the day. In a regression of the close on price and model, the model's coefficient has t 10.8 at 12h, 5.8 at 6h and 1.4 at 1h.
+- **Where the adopted model's profit comes from** (+13.9 units):
+  - by tier: minor leagues +5.1% (250 bets), majors +30% (37);
+  - by side: underdogs +24.5%, favourites +4.5%;
+  - by price: contracts under 20¢ are −61% on 18 bets; excluding them, +9.4%;
+  - **over time:** without the best month +6.0 units; **without the best two months +1.1 units**;
+  - by league: without the best three leagues +6.2 units.
+- **Polymarket US re-cost** (official fee page): taker fee θ·p·(1−p) with θ 0.11 for small accounts, which is higher than Kalshi. With the fee, the adopted model's Polymarket figure falls from +11.6% to +5.4% [−5.8, +16.4]. Illinois availability is still unconfirmed.
+- **Not adopted:**
+  - a situation-aware blend;
+  - sum-to-1 blend weights (worse: +3.5%);
+  - waiting and rechecking 1 hour before the start (+6.1%, worse than betting at 6h because it gives up the CLV).
 
-### Other markets
+**Realistic current estimate:** about +5% to +10% on Kalshi series markets. The range only just excludes zero, and that result comes after more than 100 looks at 2026 (section 8). Polymarket is less certain because of tradability and costs.
 
-**Kalshi per-game winner.** Return was about zero: −0.7% on 177 bets at the start, −0.4% on 272 bets 6 hours early. Only game 1 could be tested, because with hourly candles there's no valid price between games.
+### Other markets (all with honest lineups unless noted)
 
-**Series shape** (`series_shape.py`). Treating games as independent overstates how often a series goes the distance:
-- in 2024–25 Bo3, 41.3% predicted vs 36.3% actual;
-- a Beta-distributed per-day strength, fitted on 2024–25 (Bo3 kappa 7.9, sharpening 1.04; Bo5 kappa 8.0, sharpening 0.89), corrects it;
-- on 2026, Bo3 deciders are predicted at 35.2% vs 35.1% actual, and Bo5 at 25.8% vs 24.4%.
+**Kalshi per-game winner, before the series.** About zero: −0.7% on 177 bets at the start, −0.4% on 272 bets 6 hours early (game 1 only).
 
-**Kalshi games total (over N.5 games).** The market overprices "over":
+**Kalshi per-game prices around the draft (H14, new 1-minute data, 3,778 games).**
+- Prices move twice as much during the draft as in quiet periods (mean move 2.0¢ vs 1.1¢).
+- When the draft ends, the market (log loss 0.6078) beats the post-draft model (0.6178).
+- After the draft, prices still drift toward the model (t 7.9). A walk-forward blend improves log loss slightly (0.6015 → 0.6007).
+- No betting rule is significant: the best is +7.3% [−0.2, +15.4] on 526 bets (95% range). The model's edge was mostly in the first half of 2026.
+- The pre-draft model makes about the same bets. **Not adopted.**
 
-| Line | Market | Actual | Model |
-|---|---|---|---|
-| 2.5 | 40.5% | 38.1% | 36.0% |
-| 4.5 | 31.2% | 23.6% | 26.0% |
+**Series shape** (`series_shape.py`). Treating games as independent overstates how often a series goes the distance (2024–25 Bo3: 41.3% predicted vs 36.3% actual). A Beta-distributed per-day strength corrects it. With the adopted model (Bo3 kappa 7.5, Bo5 kappa 7.5), 2026 deciders are predicted at 35.2% vs 35.1% actual (Bo3) and 25.8% vs 24.4% (Bo5).
 
-- The model is more accurate than the market (log loss 0.6388 vs 0.6477 on 2,047 series), and the blend weights the model more (0.74 vs market 0.22).
-- But spreads are wide (median 6¢, mean 18¢). The rolling test gives −1.5% (266 bets). Buying the under only in tight books (spread ≤ 2¢) gives +6.1% on 232 bets, not chosen out of sample.
+**Kalshi games total (over N.5 games), re-run with the adopted model.**
+- **Mispricing:** the market overprices "over". At line 2.5 it priced 40.5% vs 38.1% actual; at line 4.5, 31.2% vs 23.6%.
+- **Accuracy:** the model is more accurate (log loss 0.6393 vs 0.6477 at the start, 2,047 series).
+- **Spreads:** they are wide (median 6¢).
+- **Rolling taker:** +4.3% [−3.6, +12.3] (236 bets) at the start, +0.3% [−7.8, +8.2] at 6 hours. **Not reliable.**
 
-**Polymarket handicap.** +13.4% on 35 bets so far, with most of the data still downloading. Polymarket totals, per-game winners and kills haven't been tested yet.
+**Polymarket handicap, games total, per-game winner, first blood, total kills (full data, adopted model).**
 
-**Limit orders** (`execution.py`). Orders are posted at p − minimum edge, counted as filled only if a later trade went through strictly better than that price before the start, and charged an assumed maker fee of 0.0175·P·(1−P).
-- Series winner: +22.1% on 149 fills vs +19.8% buying at the ask. Filled orders earn less than taker bets at every threshold: they mostly fill when the market moves against you.
-- Games total: +2.9%.
-- **Not worth using.**
+| Market | Games | Market log loss | Model log loss | Rolling return [90% range] |
+|---|---|---|---|---|
+| Games total | 1,546 | 0.6365 | 0.6429 | +10.7% [−1.8, +22.3] (104) |
+| Handicap | 1,395 | 0.6313 | 0.6548 | +28.4% [+7.9, +49.2] (78) |
+| Per-game winner (game 1 mostly) | 1,620 | 0.6058 | 0.6115 | +35.0% [+18.4, +50.7] (80) |
+| First blood | 492 | 0.6998 | 0.6948 | +21.1% [−2.2, +44.6] (68) |
+| Total kills | 614 | 0.6815 | 0.6783 | +24.2% [+2.2, +45.9] (72) |
 
-## 6. Prop models (not yet tested against market prices)
+- **Not credible as is.** On totals, handicaps and per-game winners the market is the better forecaster, yet high-threshold bets show big returns. That's the signature of prices that couldn't be traded. The history is a mid or last-trade series, mostly in 3-hour buckets, with an assumed 1¢ cost, and these books are thin.
+- **Price age** (edge ≥ 10¢): with prices no more than 1 hour old, per-game winners fall to +8.6% (85 bets). Handicaps (+25%) and kills (+53%, 19 bets) stay high, but the fresh samples are small.
+- **Earlier inflation:** before the bucket-start fix, game-2+ per-game winners showed +81%, which was a leak.
+- **Nothing adopted.** These need real order-book snapshots first.
 
-- **Total kills** (`props.py kills`):
-  - **Model:** LightGBM (Poisson) plus a negative-binomial spread (r = 20.9).
-  - **Inputs:** team, player, league and patch kill rates, the strength gap and game number.
-  - **Result:** over/under log loss on 2026 is 0.669 vs 0.692 for the league average. Players' kill tempo is the main input.
-  - **Bias:** monthly bias is small and changes sign.
-- **First blood** (`props.py fb`): close to a coin flip. Log loss 0.688, probabilities mostly between 0.47 and 0.56. Low priority.
+**Limit orders** (`execution.py`). Kalshi makers pay no fee on LoL series (verified), but filled orders still earn less than taker bets: they mostly fill when the market moves against you. **Not worth using.**
+
+## 6. Prop models
+
+- **Total kills** (`props.py kills`): LightGBM (Poisson) plus a negative-binomial spread (r = 20.9). Over/under log loss on 2026 is 0.669 vs 0.692 for the league average. Against Polymarket kill lines it is slightly more accurate than the market (0.678 vs 0.682); see section 5 for why the betting figure isn't trusted.
+- **First blood** (`props.py fb`): close to a coin flip (log loss 0.688). Against Polymarket it is about as accurate as the market (0.695 vs 0.700).
 
 ## 7. Live tooling (`live.py`)
 
 - **Matches not yet played** are added as games without a result, so the same feature code applies with no leakage.
-- **Assumed lineups:** each team's previous lineup.
-- **Ratings:** computed for unplayed games without changing anything; a read-only lookup was added after the first version had side effects.
-- **Final model:** trained on all games up to the given date. Calibration and series-shape parameters come from the previous-lineup predictions on 2024–25.
-- **Replay test:** pretending it was 2026-08-15, it predicted the next 3 days' 44 series within 0.007 on average of the backtest's predictions.
-- **`strategy`** freezes the rule the rolling test would choose next, into `data/paper/strategy.json`. It was fitted on all of 2026 with the honest previous-lineup predictions:
-  - **Kalshi:** blend weights 0.71 market / 0.38 model; minimum edge 8¢; all leagues.
-  - **Polymarket:** blend weights 0.80 market / 0.27 model; minimum edge 6¢; minor leagues only.
-- **`picks`:**
-  - **Inputs:** open Kalshi and Polymarket match markets starting 4–8 hours from now.
-  - **Team mapping:** both names are mapped together, preferring the same league, and unclear cases are skipped. Checked on 2,900 past markets: 93.6% agree with the backtest's matching, 0.9% wrong, 5.5% skipped.
-  - **Output:** edges and quarter-Kelly stake suggestions, written to `data/paper/picks.jsonl` and `considered.jsonl`.
-  - **Freshness warning:** it warns if OE data is more than 2 days old.
-- **`settle`:** fills in results from Kalshi and Polymarket public market data.
-- **No markets are open right now** (offseason), so `picks` has only been exercised with zero markets.
+- **Model:** the adopted `trpr`, with roster moves and patch features computed live. Calibration comes from `trprroster` and is side-neutral.
+- **Strategy (refrozen with the adopted model):** Kalshi, minor leagues only, minimum edge 6¢.
+- **`picks`:** open Kalshi and Polymarket match markets starting 4–8 hours from now. Team mapping is pair-based and skips ambiguous matches. On 2,900 past markets it agrees with the backtest's matching 93.6% of the time, gets 0.9% wrong and skips 5.5%. Picks are written to `data/paper/`.
+- **Freshness guard:** a match is skipped if Leaguepedia shows either team played after the last OE game. Each day of missing results costs about +0.0076 log loss, twice what roster-adjusted lineups gained.
+- **Season-opener guard:** January openers are logged but not picked. The rolling backtest never bet before April, and on 2026 openers the model lost to the market (0.654 vs 0.639).
+- **End-to-end test:** `live picks --simulate <time>` replays archived Kalshi prices through the live code. It ran clean on three 2026 dates. Replaying 2026-08-15, live predictions were within 0.014 of the backtest's: the live code assumes the latest patch and no playoffs.
+- **Daily routine** (`scripts/update_daily.ps1`): about 3 minutes of processing after the OE download. Rebuilds were verified byte-identical.
+- **2027 team identity** (`identity.py`): 49 of the 53 January main-event teams match an OE team by name. Several are "same name, rebuilt roster" teams, whose team-form features still carry the 2026 team's stats.
+- **No markets are open right now** (offseason), so `picks` has only been exercised on replays and zero live markets.
 
 ## 8. Known weaknesses (please review these)
 
-1. **Testing many ideas on one window.** 2026 is the only period with market prices, and many strategy variants have been scored on it. Even "rolling" choices use thresholds picked on earlier 2026 months. The real out-of-sample test is the 2027 season.
-2. **Lineup information.** About half the backtest edge came from lineup knowledge. The honest edge's 90% range reaches zero.
-3. **Polymarket costs are assumed** (1¢, no fee), and price history is coarse: 15-minute buckets, about 1–2 hours stale on average, and only 3-hour buckets for props.
-4. **Capacity isn't modeled.** The edge sits in thin, minor-league markets. Order-book depth was never logged, so the stake that's actually achievable is unknown. Kelly growth figures are optimistic.
-5. **Kalshi history is hourly,** so in-series and between-game pricing can't be tested.
-6. **Data freshness.** OE needs manual downloads, and live predictions degrade if it's stale. Leaguepedia is a faster source but heavily rate-limited for anonymous use.
+1. **Testing many ideas on one window.** 2026 is the only period with market prices, and it has now been looked at about 111 times. Feature choices were gated on 2024–25, but the strategy rule (thresholds, minor-league scope) was chosen on 2026. The adopted model's +8.3% [+1.1, +15.8] is weak evidence after that many looks. The real out-of-sample test is the 2027 season; CLV is the most trustworthy signal.
+2. **Concentration.** Without its best two months, the adopted model's profit is +1.1 units.
+3. **Lineup information.** Most of the backtest edge came from knowing lineups. Roster moves recover only about a third of it.
+4. **Polymarket.** Costs are assumed (1¢, no fee), and the price history is not an order book (3-hour buckets for props). The international venue may not be tradable for the user, and Polymarket US fees are higher than Kalshi's.
+5. **Capacity isn't modeled.** The edge sits in thin, minor-league markets. No order-book depth has ever been logged, because the price logger has never run. Kelly growth figures are optimistic.
+6. **Data freshness.** OE needs manual downloads, and live predictions degrade about 0.008 log loss per day of missing data.
 7. **Unvalidated parts.** Team mapping is about 94% coverage. The `picks` path hasn't run against real open markets.
-8. **Season start.** Offseason roster changes make previous lineups badly wrong at the start of a season: log loss 0.70 on "changed after a break" series. Roster data is needed before the 2027 season.
+8. **Season start.** January openers are untested in the backtest. Rebuilt rosters with old team names carry stale team-form features.
 
 ## 9. Future plans, in priority order
 
-1. **Roster-adjusted lineups.** Finish the Leaguepedia roster download and apply announced roster moves (`lineups.py --mode roster`, `gbm --alt roster`). Measure how much of the lost edge comes back, especially at season start.
-2. **Remaining market types.** Finish the Polymarket download and backtest handicaps, games totals, per-game winners (games 2+ may be testable where prices exist after the previous game ended), total kills and first blood, all with the honest lineup setup.
-3. **Write down the 2027 strategy before the season**, then paper-trade from the first games (mid-January 2027) using `live.py picks` and `settle`. Turn on the price logger in early January if the user agrees, adding order-book depth to measure capacity.
-4. **Lineup speed.** Look for public, keyless sources of starting lineups before matches, and measure how long markets take to price them. That's where the largest edge appears to be.
-5. **Data freshness.** Use Leaguepedia's game lineups and results as a near-real-time supplement to OE.
-6. **Possible later work:**
-   - minute-level Kalshi candles for between-game series pricing;
-   - recalibrating the kills model against market lines;
+1. **Start the price logger** (needs the user's OK to register the scheduled task), with `--include-props` and order-book depth. This is needed to decide whether any Polymarket prop result is real, and to measure capacity on Kalshi.
+2. **Write down the 2027 strategy before the season**, then paper-trade from the first games (mid-January 2027) using `live.py picks` and `settle`. Re-run Leaguepedia `season` and `identity` in January, once 2027 rosters fill in.
+3. **Lineup speed.** Look for public, keyless sources of starting lineups before matches, and measure how long markets take to price them. That's where the largest edge appears to be.
+4. **Season-start weak spot.** Decay team-form features by roster overlap for rebuilt teams. This would be a new hypothesis, gated on 2024–25.
+5. **Possible later work:**
+   - a real league-strength scale for transfers (movers was the strongest diagnostic, but added no gain);
    - updating `CLAUDE.md` to describe the pipeline, which needs the user's OK.
-7. **Real money only with the user's explicit decision**, a change to the ground rules, hard loss and stake limits, and only after paper results agree with the backtest.
+6. **Real money only with the user's explicit decision**, a change to the ground rules, hard loss and stake limits, and only after paper results agree with the backtest.
 
 ## 10. Current state
 
-- **Code:** committed and pushed through `f565608`. `docs/research_log.md` records every experiment.
-- **Still running:**
-  - the Polymarket price-history download (several hours left);
-  - the Leaguepedia roster download (slow because of the rate limit).
+- **Code:** committed and pushed through `2fde116`. `docs/research_log.md` records every experiment and the trial count.
+- **Downloads:** all complete (Kalshi hourly and 1-minute, Polymarket match and prop history, Leaguepedia). Nothing is running.
+- **Not running:** the scheduled price logger (never registered).
