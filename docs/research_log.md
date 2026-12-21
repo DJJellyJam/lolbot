@@ -655,3 +655,41 @@ logit(model) in the no-intercept blend, refitted monthly on earlier months.
   0.5517 (0.0350). Rolling bets: 287 bets +8.3% [+1.1, +15.8], CLV t 3.20 vs 293 bets
   +8.4% [+1.3, +15.1], CLV t 3.23.
 **Dropped.** The per-league signal is mostly noise at this sample size.
+
+### H16 rotation risk (`lolbot.rotation`, `gbm --name trrot --alt roster --alt rot_<side>_<role> x10 --extra patch`, `rotation mix`)
+Diagnostic (series first games, team-role rows): the roster-adjusted starter is right
+94.3% of the time per role; an alternative with recent starts (last 30 days) exists for
+10.0% of rows. q = share_b / (share_a + share_b) is informative but overstated (2024-25:
+q > 0.5 -> b starts 18.4%, q 0.2-0.3 -> 8.2%; 2026: 25.1% / 7.2%), and 3.7-4.3% of starters
+change where no alternative exists (players with no recent start for the team). q was
+calibrated on 2020-23 only: P(b starts) = sigmoid(-2.87 + 2.21 q). Mixture over the
+roster lineup and the 10 single-role swaps (independent, renormalised): 20,201 first
+games with a weight, mean weight off the roster lineup 0.24.
+| 2024-25, paired vs trprroster | series log loss | diff (SE, t) | ECE |
+|---|---|---|---|
+| trrotroster (sanity, must equal) | 0.5710 | 0.0 | 0.0210 |
+| **H16 mixture (`trrotmix`)** | 0.5707 | -0.00038 (0.00016, t -2.5) | 0.0209 |
+| control: same mixture, p_alt shuffled within year x side x role | 0.5707 | -0.00032 (0.00015, t -2.0) | 0.0210 |
+The control keeps the amount of mixing and breaks who rotates: it recovers 85% of the
+gain. The rotation information itself is worth about -0.00006. **Not adopted**: the gain is
+generic softening of first-game predictions, which the market blend already provides.
+(No 2026 market look was taken.)
+
+### H17 league-strength scale (`extra_features xfer`, `gbm --name trxf --alt last --alt roster --extra patch --extra xfer`)
+Monthly ridge-logistic league offsets from earlier international games (rating gap,
+side, tier and league terms; halflife 730 days). Latest offsets (logit, vs mean): LCK
++1.55, LPL +1.42, LCKC +1.37, LDL +0.78, LEC +0.60, LCS +0.53 ... CBLOL -0.16, LLA
+-0.29, LJL -0.62. Feature: sum over movers in their first 20 games of (origin - new
+league offset) x fade, blue - red.
+| 2024-25, paired vs trpr | series log loss | diff (SE, t) | ECE (base 0.0210 / 0.0216) | games 2+ |
+|---|---|---|---|---|
+| roster | 0.5704 | -0.00060 (0.00030, t -2.0) | 0.0212 (worse) | -0.00017 (0.00032) |
+| previous | 0.5743 | -0.00045 (0.00029, t -1.5) | 0.0217 (worse) | |
+**Dropped by the gate** (log loss improves, ECE does not). Closest to useful of part C; a
+calibrated variant (e.g. the offset entering the hybrid rating instead of the GBM) is a
+candidate new hypothesis, not tested.
+
+### Part C summary and trial count
+Kept: nothing. Live change: playoffs flag. Dropped: H15, H16 (control), H17 (ECE), H18.
+Gate trials: 4 (+1 control). 2026 market looks: about 45 (section A ~40, H18 ~4). Total
+looks at 2026 market results about 155.
