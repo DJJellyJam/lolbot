@@ -791,3 +791,22 @@ right. Model `trlpl`.
   history has no depth); 31% of quotes were static. **Not adopted as a strategy change**
   until the price logger's depth snapshots (from 2027-01-02) show the asks have size. It is a
   candidate second venue for paper trading.
+
+### Leaguepedia bridge validation (paired: fresh OE vs OE 3 days stale vs stale + bridge)
+- July 4–21 (199 series, maps from June only): too small to see anything; stale vs fresh
+  was −0.0053 (se 0.0090). Teams mapped 61%, players 56%. Name fallbacks (normalized
+  team name, player name within team) then raised this to 92% / 85%.
+- Aug 1 – Sep 30, 1,016 series. Maps came from games before Jul 29 (only June–July
+  scoreboards were fetched then). The bridge supplied 6,866 of 7,690 missing OE games.
+  - fresh 0.5788; stale +0.0161 (se 0.0060); bridge +0.0122 (se 0.0046). Bridge vs stale
+    −0.0038 (se 0.0055), so 24% of the staleness cost is recovered.
+  - On the 322 series where staleness moves p by more than 2 points: stale +0.0497, bridge
+    +0.0355. The mean |p − p_fresh| falls from 0.086 to 0.046.
+  - The gap to fresh p closed, by league: LCK 90%, LCS 88%, CBLOL 82%, LEC 80%, CD 80%,
+    LCKC 79%, LFL 76%, LES 64%, NL 60%, ROL 57%, LPL 53%, NACL 51%, AL 51%.
+  - Near 0% or negative where the competition was not in the June–July maps or names
+    mis-mapped: LAS, HC, HM, RL, WSCI, LIT (−24%), EBL (−63%), LPLOL.
+  - Reading: the bridge works where identities map. The failures come from coverage, not
+    from Leaguepedia's missing stats (gold/XP/CS diffs).
+- Next: rerun with maps from all of Jan–Jul (as live use will have), queued for when the
+  2026 backfill completes.
