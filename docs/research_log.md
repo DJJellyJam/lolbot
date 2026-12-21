@@ -510,3 +510,101 @@ Fresh samples are small. Also still subject to the Tradability caveat (internati
 Polymarket). **Decision: nothing adopted.** The next step needs real order-book snapshots of
 these markets (`price_logger --include-props` on a schedule) before any of this counts.
 Trial count: +5 venues x 3 rules = 15 looks, about 111 in all.
+
+## Part C (2026-12-21, after second review). Hypotheses written BEFORE testing
+
+Same gate as part B: honest roster-adjusted lineups, 2024-25 walk-forward series log loss
+AND ECE improve (paired vs the adopted `trpr` / `trprroster`), and Kalshi CLV on 2026 does
+not get worse. Section A checks (edge decay, executable CLV, integrity, rule sensitivity,
+playoffs) are diagnostics only: no rule or threshold is chosen from them.
+
+- **H15 Roster-overlap decay.** Team-form features (exponentially weighted team stats)
+  describe the roster that produced them. Shrinking each team-form difference toward the
+  league mean by (1 - overlap/5), with overlap = players of the assumed lineup who played
+  the team's last game(s) that built the form, improves predictions, most of all on season
+  openers (first 28 days of leagues starting in Jan-Feb). Scored on the opener slices of
+  2024 and 2025 (gate) and reported on 2026 openers, also against the Kalshi price there.
+  If the model then beats the market on 2026 openers, report whether the opener guard can
+  be loosened (decision left to the user).
+- **H16 Rotation risk.** Late substitutions follow team habits. For each team and role, the
+  probability that each candidate player starts is estimated from the team's recent history
+  (recency-weighted share of starts among players on the team in the last N games). The
+  series first-game prediction becomes the probability-weighted mix over the most likely
+  lineups instead of the previous (or roster-adjusted) lineup alone.
+- **H17 League-strength scale.** A cross-region league offset fitted on international
+  games (worlds, MSI, EWC, FST and other cross-league events) by a rating model with a
+  per-league term, applied to players who move league in their first games after the move,
+  removes the +2-point residual that movers showed (H3) and improves the gate, which the
+  crude per-tier movers flag did not.
+- **H18 Market efficiency by league (blend variable).** Kalshi's error relative to the model
+  differs by league in a way that is stable over time. A rolling, shrunk per-league
+  estimate of (market log loss - model log loss), from earlier months only, used as an
+  interaction in the blend (weight on the model rises where the market has been weaker),
+  improves out-of-sample blend log loss and CLV. No hand-picked league filter.
+- **Lineup speed (research, no variable).** Public, keyless sources that publish starting
+  lineups before matches, and how early, per league.
+
+### Part C, section A results (`lolbot.checks all`, adopted `trprroster`, Kalshi, 6h; diagnostics only)
+**A1 Edge decay (yes, it shrinks).**
+| quarter | rolling bets | ROI [90% CI] | mean CLV (t) | series ll model - market (SE), all series |
+|---|---|---|---|---|
+| Q1 | - (rolling starts in April) | | | +0.0137 (0.0138), n 457 |
+| Q2 | 104 | +16.5% [+4.0, +28.7] | +2.11c (3.1) | +0.0058 (0.0085), n 886 |
+| Q3 | 176 | +4.0% [-4.6, +12.7] | +1.33c (1.9) | +0.0121 (0.0088), n 1,146 |
+| Q4 (Oct-Nov) | 7 | +2.6% | +0.79c (0.9) | +0.0917 (0.0337), n 123 |
+At 6h the model is less accurate than the market in every quarter (the edge is in the
+blend, not the model alone); minor leagues were the model's best tier in Q2 (-0.006) and
+turned worse in Q3 (+0.013) and Q4 (+0.132, offseason events). **Most recent full quarter
+(Q3): +4.0% [-4.6, +12.7], CLV t 1.9. Realistic January estimate: about 0 to +4%**, not +8%.
+
+**A2 CLV against executable prices.** 287 bets; entry spread+fee averages 2.9c, an exit at
+the closing bid costs another 3.0c.
+| | CLV vs entry mid (t) | close mid - our all-in cost | sell at close bid, net of fee (t) | share > 0 |
+|---|---|---|---|---|
+| all | +1.60c (3.2) | -1.34c | -4.34c (-8.4) | 11% |
+| favourites (178) | +1.25c (2.2) | -1.59c | -4.51c | 9% |
+| underdogs (109) | +2.17c (2.4) | -0.93c | -4.06c | 14% |
+| major (37) / minor (250) | +1.64c / +1.60c | -0.84c / -1.42c | -3.43c / -4.47c | 3% / 12% |
+Price buckets: CLV is largest at 35-50c (+3.0c; close - cost -0.2c) and smallest under
+20c and over 65c. **CLV-implied ROI** (EV if the closing mid were the true probability):
+-2.3% (Q2 -1.7%, Q3 -2.6%), vs +8.3% realised. The price moves our way by about half of
+what we pay to enter, so the bet only pays if the model knows something the CLOSE does not:
+on all 2,611 Kalshi series, won ~ logit(close) + logit(model) gives model coef 0.26
+(t 3.6; minor 0.30, t 3.3; major 0.18, t 1.6). On the 287 bets alone t 1.0. Holding to
+settlement is required; there is no exit edge.
+
+**A3 Integrity.** Diagnostic (uses future prices): minor-league bets whose price fell >= 5c
+by 1h before start: 13 bets, -43.9%; the rest +10.6% (273). Usable rules: (a) wait and
+recheck at 1h, buy at the 1h ask, skip >=5c moves against: +7.0% (273) vs +5.9% buying all
+at 1h, both below betting at 6h (+8.3%); (b) bet at 6h and SELL at the 1h bid when a
+minor-league price moved >= 5c against: 13 exits, ROI +8.0% [+0.9, +15.4] vs +8.3% holding
+(exiting realises -51% on those bets vs -44% held, because of the exit spread and fee).
+Neither helps. The late moves are information (likely lineups/news) we cannot act on in time.
+
+**A4 Rule sensitivity** (blend refitted monthly on earlier months, fixed rule, Apr-Nov):
+| min edge | minor | all leagues | major |
+|---|---|---|---|
+| 0.02 | +6.3% (316) | +4.0% (502) | +0.2% (186) |
+| 0.04 | +10.6% (143) | +7.5% (232) | +2.7% (89) |
+| 0.05 | +8.8% (102) | +3.4% (167) | -5.0% (65) |
+| **0.06** | **+9.0% [-9.7, +28.8] (74)** | +0.4% (114) | -15.4% (40) |
+| 0.07 | +15.8% (54) | +5.5% (83) | -13.9% (29) |
+| 0.08 | +9.3% (39) | +1.2% (62) | -12.5% (23) |
+| 0.10 | +13.3% (27) | +24.4% (38) | +51.8% (11) |
+The minor-league scope is positive at every threshold (+6 to +16%), but no 90% CI excludes
+zero, and "all leagues" at the same threshold is about 0. The current rule makes only 74
+bets in 8 months; without its best month +0.75u, **without its best two months -0.30u**,
+without its best league +0.80u (from +3.14u). Fragile: the sign rests on one or two months.
+
+**A5 Playoffs and Bo5.** OE `playoffs` is a model input but barely matters (rank 48 of 49
+by gain; flipping it on 2026 playoff openers moves p by 0.0008 on average, max 0.0034).
+Kalshi rows at 6h (series log loss market / model): regular Bo3 0.536 / 0.552 (1,425),
+**regular Bo5 0.566 / 0.607 (247; model much worse)**, playoff Bo3 0.627 / 0.596 (79),
+playoff Bo5 0.581 / 0.579 (312). Rolling bets: playoffs 24 bets (+12% Bo5, +36% Bo3),
+regular Bo5 15 bets (-3%). Too few bets to act on; the weak spot is regular-season Bo5
+(mostly LCK/LPL-style formats and minor-league finals tagged non-playoff by OE).
+Live: `live.picks` now sets the flag from the market's league text or the Leaguepedia
+schedule (`is_playoff_stage`; matches OE's flag on 92.6% of 4,041 matched series since
+Dec 2025, misses mostly OE's own inconsistencies, e.g. LJL weekly series flagged playoffs,
+EMEA Masters knockouts not). Replay `--simulate 2026-08-14` runs clean.
+Trial count: +about 40 diagnostic looks (A1-A5), about 150 in all. None chose a rule.

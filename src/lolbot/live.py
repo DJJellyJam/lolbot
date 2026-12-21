@@ -53,6 +53,40 @@ UA = {"User-Agent": "lolbot-research/0.1 (read-only)", "Accept": "application/js
 
 # ----------------------------------------------------------------------------- features
 
+_PLAYOFF_RE = re.compile(r"playoff|final|semi|quarter|knockout|bracket|elimination|gauntlet|"
+                         r"upper round|lower round|grand", re.I)
+
+
+def is_playoff_stage(tournament: str | None, match_id: str | None) -> bool:
+    """Playoff stage from a Leaguepedia tournament name / MatchId (e.g. "LCK/2026 Season/Spring
+    Playoffs", "..._Semifinals_2"). Validated against OE's playoffs flag (research log)."""
+    text = f"{tournament or ''} {match_id or ''}"
+    return bool(_PLAYOFF_RE.search(text))
+
+
+def playoff_flags(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list[bool]:
+    """Per market row: playoff stage named in the market's league text, else the Leaguepedia
+    schedule (data/leaguepedia/schedule_recent.parquet) row for the same team pair within 12h."""
+    sched = {}
+    rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
+    if rf.exists():
+        rs = pd.read_parquet(rf)
+        rs = rs[(rs["start"] > now - pd.Timedelta(days=1))]
+        for r in rs.itertuples(index=False):
+            a, b = map_team(r.Team1, idx)[0], map_team(r.Team2, idx)[0]
+            if a and b:
+                sched.setdefault(frozenset((a, b)), []).append((r.start, is_playoff_stage(r.tournament, r.MatchId)))
+    out = []
+    for r in mk.itertuples(index=False):
+        if is_playoff_stage(getattr(r, "league_text", None), None):
+            out.append(True)
+            continue
+        cand = [(abs((s - r.start).total_seconds()), f) for s, f in sched.get(frozenset((r.team_key, r.opp_key)), [])
+                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= 12 * 3600]
+        out.append(min(cand)[1] if cand else False)
+    return out
+
+
 def _last_lineup(games: pd.DataFrame, team_key: str, before: pd.Timestamp) -> list:
     g = games[(games["date"] < before) & ((games["blue_key"] == team_key) | (games["red_key"] == team_key))]
     if g.empty:
@@ -152,7 +186,9 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
     hp = run_hybrid(pd.concat([games, syn_g], ignore_index=True), _best_hybrid())
     hp = hp.set_index("gameid").loc[out.index]
     out["diff_rating"] = (hp["s_blue"] - hp["s_red"]).to_numpy()
-    out["playoffs"] = False
+    # Playoff stage if the caller knows it (picks: market text / Leaguepedia schedule). The
+    # flag barely moves predictions (2026 playoff openers: mean 0.0008, max 0.0034).
+    out["playoffs"] = (m["playoffs"].astype(bool).to_numpy() if "playoffs" in m else False)
     out["game"] = 1
     # 4) extra feature sets (same builders as training, on history + the synthetic games)
     if "patch" in LIVE_EXTRAS:
@@ -503,11 +539,13 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # Best-of: Polymarket titles say; Kalshi falls back to the same pairing on Polymarket, else 3.
     bo = {frozenset((a, b)): v for a, b, v in zip(mk["team_key"], mk["opp_key"], mk["best_of"]) if pd.notna(v)}
     mk["best_of"] = [bo.get(frozenset((a, b)), 3) for a, b in zip(mk["team_key"], mk["opp_key"])]
+    mk["playoffs"] = playoff_flags(mk, idx, now)
     mu = (mk.assign(pair=[tuple(sorted((a, b))) for a, b in zip(mk["team_key"], mk["opp_key"])])
             .sort_values("start").drop_duplicates("pair"))
     mu = pd.DataFrame({"team_a": [p[0] for p in mu["pair"]], "team_b": [p[1] for p in mu["pair"]],
                        "start": mu["start"].to_numpy(), "best_of": mu["best_of"].astype(int).to_numpy(),
-                       "league": [idx[p[0]]["league"] for p in mu["pair"]]})
+                       "league": [idx[p[0]]["league"] for p in mu["pair"]],
+                       "playoffs": mu["playoffs"].astype(bool).to_numpy()})
     feats = features_for(mu, now, games, tg, pg)
     gf = pd.read_parquet(PROC / "game_features.parquet")
     pr = predict(feats, final_model(now, gf), *calibrators())
