@@ -14,9 +14,17 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.lolbot"
 ## 1. Google Drive API for Oracle's Elixir (about 10 minutes)
 
 The public download link for the OE files often fails with "Quota exceeded". Downloading
-through the Drive API with your own Google account usually avoids this. lolbot uses only
-Python's standard library for this, so there is nothing to install. It asks for one scope:
-`drive.readonly`.
+through the Drive API with your own Google account avoids this. lolbot uses only
+Python's standard library for this, so there is nothing to install.
+
+It asks for two scopes (your choice, 2026-12-21):
+- `drive.readonly`: lists and reads files.
+- `drive.file`: can create and delete only the files lolbot itself creates.
+
+To avoid the quota on the shared OE files, lolbot copies each file into your Drive,
+downloads the copy and deletes it, even when the download fails. Leftover copies named
+`lolbot-tmp-*` are cleaned up at the start of the next run. If copying fails, it downloads
+the original directly.
 
 1. Open https://console.cloud.google.com/ and sign in with your Google account.
 2. **Create a project:** use the project picker at the top, then **New project**. Name it
@@ -28,9 +36,9 @@ Python's standard library for this, so there is nothing to install. It asks for 
    - App name: `lolbot`. User support email: your address.
    - Audience: **External**. This is the only choice for a personal Gmail account.
    - Contact email: your address. Accept the policy and click **Create**.
-5. **Scope:** go to **Data Access → Add or remove scopes**. Tick
-   `https://www.googleapis.com/auth/drive.readonly` ("See and download all your Google
-   Drive files"), then click **Update** and **Save**.
+5. **Scopes:** go to **Data Access → Add or remove scopes**. Tick
+   `https://www.googleapis.com/auth/drive.readonly` and
+   `https://www.googleapis.com/auth/drive.file`, then click **Update** and **Save**.
 6. **Audience:**
    - Under **Test users**, add your own Gmail address.
    - Then click **Publish app** and confirm **In production**.
@@ -51,24 +59,25 @@ Python's standard library for this, so there is nothing to install. It asks for 
    - A browser opens. Choose your account.
    - On "Google hasn't verified this app", click **Advanced → Go to lolbot (unsafe)**.
      This is your own app.
-   - Allow "See and download all your Google Drive files".
+   - Allow both permissions: "See and download all your Google Drive files" and "See,
+     edit, create and delete only the specific Google Drive files you use with this app".
    - The tab says "sign-in received". The refresh token is saved to
      `%USERPROFILE%\.lolbot\google_token.json`.
 9. **Check:** run `.\.venv\Scripts\python.exe -m lolbot.gdrive check`. It should list the
    Oracle's Elixir CSVs with their sizes and dates.
 
 Notes:
-- The token can read, but not change, every file in your Drive. lolbot only ever lists and
+- The token can read every file in your Drive, but it can change or delete only the
+  copies lolbot creates. lolbot only ever lists and
   downloads the public OE folder. You can revoke it at any time at
   https://myaccount.google.com/permissions (entry "lolbot").
 - If you revoke it, the daily job writes `logs\ERRORS.txt` saying to run `gdrive login` again.
 - **Fallback:** if the Drive API fails, the downloader tries the public link. If both fail,
   the existing CSV is left untouched, and the Leaguepedia bridge (section 3) covers recent
   games until the next successful download.
-- **Possible gap:** Google can also refuse API downloads of heavily downloaded public files
-  (`downloadQuotaExceeded`). The usual workaround is to copy the file into your own Drive
-  and download the copy. That needs a scope that can create files, so it isn't set up. Ask
-  if it keeps happening.
+- **Tested 2026-12-21:** the 2026 file (80.2 MB) was downloaded through a copy. The copy
+  was deleted and nothing was left in Drive or the trash. A second run skipped the file
+  because its MD5 was unchanged.
 
 ## 2. Leaguepedia bot password (about 3 minutes)
 

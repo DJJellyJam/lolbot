@@ -113,7 +113,10 @@ def cargo(tables: str, fields: str, where: str = "", order_by: str = "", join_on
                 limited += 1
                 if limited > 8:
                     raise RuntimeError("Leaguepedia keeps rate limiting; try again later")
-                print(f"  rate limited at offset {offset}; waiting {backoff:.0f}s", flush=True)
+                # Adaptive pace: slow down for the rest of the session (never past anonymous PACE).
+                _session["pace"] = min(PACE, _session.get("pace", PACE) * 1.5)
+                print(f"  rate limited at offset {offset}; waiting {backoff:.0f}s, "
+                      f"then {_session['pace']:.1f}s between requests", flush=True)
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 1800)
                 continue

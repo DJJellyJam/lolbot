@@ -10,7 +10,9 @@ Polymarket).
   Polymarket or anywhere else. The project only *reads* public data.
 - Use public, unauthenticated endpoints. No API keys, wallets or logins, **except** (rule
   change by the user, 2026-12-21) logins the user sets up themselves for **read-only data
-  access**: the Google Drive API for Oracle's Elixir and a Leaguepedia bot password. Never a
+  access**: the Google Drive API for Oracle's Elixir (scopes drive.readonly + drive.file;
+  drive.file only for temporary copies of the OE files, deleted after download) and a
+  Leaguepedia bot password. Never a
   betting/trading account. Their secrets live in `%USERPROFILE%\.lolbot\`, never in the repo
   (setup: `docs/automation_setup.md`). No keys lifted from websites (e.g. lolesports'
   shared x-api-key), and no scraping a site whose terms forbid it.

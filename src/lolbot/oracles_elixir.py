@@ -5,8 +5,10 @@ Oracle's Elixir publishes one CSV per year in a public Google Drive folder
 folder, finds the requested years and downloads them to data/oracles_elixir/.
 
 Two routes, tried in order:
-  1. the Google Drive API signed in with the user's own account (read-only scope; see
-     lolbot.gdrive and docs/automation_setup.md). Skips files whose MD5 is unchanged.
+  1. the Google Drive API signed in with the user's own account (see lolbot.gdrive and
+     docs/automation_setup.md): copy the file into the user's Drive, download the copy,
+     delete it; if copying fails, download the original directly. Skips files whose MD5
+     is unchanged.
   2. the public download link (often blocked by "Quota exceeded").
 A failed download never touches the existing CSV.
 
@@ -99,6 +101,7 @@ def via_api(years: list[int]) -> list[int]:
     from lolbot import gdrive
     try:
         files = gdrive.list_folder(FOLDER_ID)
+        gdrive.sweep_copies()
     except gdrive.DriveError as e:
         print(f"Drive API unavailable: {e}", file=sys.stderr)
         return years
@@ -114,11 +117,17 @@ def via_api(years: list[int]) -> list[int]:
             print(f"{year}: unchanged (modified {f.get('modifiedTime')})")
             continue
         try:
-            n = gdrive.download(f["id"], dest, f.get("md5Checksum"))
+            try:
+                n = gdrive.copy_download(f["id"], name, dest, f.get("md5Checksum"))
+                how = "copy in your Drive"
+            except gdrive.DriveError as e:
+                print(f"{year}: copy route failed ({e}); trying a direct API download", file=sys.stderr)
+                n = gdrive.download(f["id"], dest, f.get("md5Checksum"))
+                how = "direct"
             tmp = dest.with_suffix(dest.suffix + ".part")
             _check_csv(tmp)
             tmp.replace(dest)
-            print(f"{year}: saved {n / 1e6:.1f} MB via Drive API (modified {f.get('modifiedTime')})")
+            print(f"{year}: saved {n / 1e6:.1f} MB via Drive API ({how}; modified {f.get('modifiedTime')})")
         except (gdrive.DriveError, RuntimeError, OSError) as e:
             print(f"{year}: Drive API download failed: {e}", file=sys.stderr)
             left.append(year)
