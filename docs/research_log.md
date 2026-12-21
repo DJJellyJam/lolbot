@@ -346,3 +346,38 @@ real live-information gaps, not bugs.
 - **H9 (before testing) Coaching changes.** A new head coach at season start shifts a team's
   results vs expectation in its first weeks (direction unknown a priori); a flag for
   "head coach changed since the team's last game" improves opener predictions.
+- **Polymarket US, official pages (read 2026-12-20).** docs.polymarket.us/fees.md: app/web
+  taker fee = theta*C*p*(1-p), theta 0.11 below $10k trailing-30-day volume (0.10 / 0.09 /
+  0.0695 at higher tiers); API takers 0.0695 (70% rebate through 2026-12-31). Makers pay
+  nothing (rebates only at very high volume). That is HIGHER than Kalshi's 0.07 for a
+  small account: a 50c contract costs ~2.75c in fees vs 1.75c on Kalshi. LoL match pages
+  exist (e.g. Cupid vs Disguised, LCS Promotion, Oct 2026) with match winner, games
+  handicap, total games and per-game lines; the LoL hub was empty on 2026-12-20
+  (offseason); no volume is shown. Neither the legal nor the FAQ pages list restricted
+  states, so **Illinois availability is still unconfirmed**. Backtest Polymarket results
+  assume +1c and no fee, which is too optimistic for Polymarket US: re-cost before use.
+  Re-costed (same 161 bets, adopted model, fee rounded up to the cent on top of the +1c
+  spread): theta 0.0695 -> +7.3% [-4.2, +18.5]; theta 0.11 -> +5.4% [-5.8, +16.4] (was
+  +11.6% fee-free). This assumes Polymarket US prices and liquidity track the international
+  venue's, which is unverified.
+
+### Data freshness (`lolbot.freshness staleness`, live pipeline, Feb-Oct 2026, 4,047 paired series)
+| data age | series log loss | extra vs fresh (SE) | mean abs change in p |
+|---|---|---|---|
+| 0 days | 0.5672 | - | - |
+| 1 day | 0.5748 | +0.0076 (0.0022) | 0.021 |
+| 3 days | 0.5808 | +0.0136 (0.0029) | 0.033 |
+| 7 days | 0.5902 | +0.0230 (0.0043) | 0.068 |
+One day of missing results costs about twice what roster-adjusted lineups gained. Routine
+(`scripts/update_daily.ps1`, ~3 min of processing after the OE download): OE download,
+`data` 88s, `ratings --no-tune` 5s, `features` 37s, patch features 3s, Leaguepedia roster
+moves (incremental) and recent results, identity, picks, settle. Rebuilds verified
+byte-identical. **Freshness guard** in `live.picks`: a match is skipped when Leaguepedia
+shows either team played after the last OE game (OE lags; a full Leaguepedia-to-OE
+supplement is not built because Leaguepedia lacks the 15-minute stats the features use).
+**Season-opener guard**: the rolling backtest placed no bets before April 2026 (it needs 3
+months of history), so January openers are untested; on Kalshi 2026 openers the model
+lost to the market (0.654 vs 0.639). Live logs openers but does not pick them unless
+`--include-openers`.
+**End-to-end test**: `live picks --simulate <time>` replays archived Kalshi prices through
+the live code (2026-04-12, 2026-07-18, 2026-08-14 ran clean).

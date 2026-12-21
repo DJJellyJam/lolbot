@@ -140,12 +140,18 @@ def team_redirects() -> pd.DataFrame:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["rosterchanges", "schedule", "season", "coaches"])
+    ap.add_argument("what", choices=["rosterchanges", "schedule", "season", "coaches", "recent"])
     ap.add_argument("--since", default=None)
     ap.add_argument("--until", default=None)
     ap.add_argument("--year", type=int, default=2027)
     a = ap.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
+    if a.what == "recent":  # daily: last few days of results + next days of schedule
+        now = pd.Timestamp.now(tz="UTC")
+        df = schedule((now - pd.Timedelta(days=4)).strftime("%Y-%m-%d"), (now + pd.Timedelta(days=3)).strftime("%Y-%m-%d"))
+        df.to_parquet(OUT / "schedule_recent.parquet", index=False)
+        print(f"recent schedule: {len(df):,} matches, {df['Winner'].notna().sum() if len(df) else 0} with results")
+        return 0
     if a.what == "coaches":
         df = coach_changes(a.since or "2023-06-01")
         df.to_parquet(OUT / "coach_changes.parquet", index=False)

@@ -515,6 +515,21 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     pa = {(a, b): p for a, b, p in zip(pr["team_a"], pr["team_b"], pr["p_series_a"])}
     mk["p_model"] = [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])]
     mk["league"] = [idx[k]["league"] for k in mk["team_key"]]
+    # Freshness guard: one day of missing results costs +0.0076 series log loss (freshness
+    # staleness test), about twice the roster-lineup gain. Skip a match if Leaguepedia shows
+    # either team played after the last game in our OE data.
+    mk["stale_team"] = False
+    rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
+    if rf.exists() and not simulate:
+        rs = pd.read_parquet(rf)
+        oe_end = games["date"].max()
+        done = rs[rs["Winner"].notna() & (rs["start"] > oe_end) & (rs["start"] < now)]
+        played = {map_team(n, idx)[0] for n in pd.concat([done["Team1"], done["Team2"]]).dropna()} - {None}
+        mk["stale_team"] = mk["team_key"].isin(played) | mk["opp_key"].isin(played)
+        if mk["stale_team"].any():
+            print(f"freshness guard: {int(mk['stale_team'].sum())} market rows skipped (a team played after OE data ends)")
+    elif not simulate:
+        print("freshness guard: no data/leaguepedia/schedule_recent.parquet (run `lolbot.leaguepedia recent`)")
     # Season-opener guard: the backtest never bet in a league's first 4 weeks (the rolling
     # rule needs 3 months of history) and on 2026 openers the model lost to the market
     # (log loss 0.654 vs 0.639). Openers are logged but never picked unless asked.
@@ -540,7 +555,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             edge = p - cost
             ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
             pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98
-                        and (include_openers or not r.opener))
+                        and (include_openers or not r.opener) and not r.stale_team)
             frac = min(0.05, max(0.0, 0.25 * edge / (1 - cost))) if pick else 0.0
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,

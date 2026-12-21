@@ -203,8 +203,45 @@ def mover_features(games: pd.DataFrame) -> pd.DataFrame:
     return actual
 
 
+def coach_features(games: pd.DataFrame) -> pd.DataFrame:
+    """H9: did the team get a new (head) coach recently? From Leaguepedia coach moves dated
+    at least 24h before the game (data/leaguepedia/coach_changes.parquet)."""
+    from lolbot.matching import norm, sim
+    rc = pd.read_parquet(PROC.parent / "leaguepedia" / "coach_changes.parquet")
+    rc = rc[rc["direction"].str.lower() == "join"].copy()
+    rc["head"] = rc["role"].str.lower().eq("head coach") | rc["role_modifier"].fillna("").str.lower().str.contains("head")
+    rc["team_norm"] = rc["team"].map(norm)
+    lp_teams = rc["team_norm"].unique()
+    tg = pd.read_parquet(PROC / "team_games.parquet", columns=["team_key", "teamname"]).dropna().drop_duplicates()
+    names = tg.groupby("team_key")["teamname"].agg(lambda s: {norm(x) for x in s}).to_dict()
+    t = _long(games)
+    out = []
+    for team, d in t.groupby("team", sort=False):
+        nm = names.get(team, set())
+        hit = {x for x in lp_teams if x in nm}
+        if not hit:
+            for n in nm:
+                best = max(lp_teams, key=lambda x: sim(n, x), default=None)
+                if best is not None and sim(n, best) >= 0.85:
+                    hit.add(best)
+        joins = rc[rc["team_norm"].isin(hit)].sort_values("date")
+        dates = d["date"] - pd.Timedelta(hours=24)
+        for col, j in (("coach_new60", joins), ("head_coach_new60", joins[joins["head"]])):
+            if j.empty:
+                d[col] = 0.0
+                continue
+            m = pd.merge_asof(pd.DataFrame({"k": dates.to_numpy()}).reset_index(),
+                              pd.DataFrame({"k": j["date"].to_numpy()}).assign(jd=j["date"].to_numpy()),
+                              on="k", direction="backward")
+            age = (dates.to_numpy() - m["jd"].to_numpy()) / np.timedelta64(1, "D")
+            d[col] = np.where(np.isfinite(age.astype(float)) & (age < 60), 1.0, 0.0)
+        out.append(d[["coach_new60", "head_coach_new60"]])
+    t = t.join(pd.concat(out))
+    return _pivot(t, ["coach_new60", "head_coach_new60"])
+
+
 BUILDERS = {"patch": patch_features, "schedule": schedule_features, "side": side_features, "movers": mover_features,
-            "sidegn": side_gn_features}
+            "sidegn": side_gn_features, "coach": coach_features}
 
 
 def main(argv=None) -> int:
