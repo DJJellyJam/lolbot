@@ -470,3 +470,13 @@ Backfill complete: 645,210 1-minute candles for 9,846 map markets; 3,778 maps wi
 **Decision: H14 not adopted.** No threshold is significant; the draft adds little over the
 pre-draft model for betting (same ROI pattern). The blend at 2c is the only candidate worth
 paper-tracking. Trial count: +12 market looks (3 edge sources x 4 thresholds), about 92 in all.
+
+### Kalshi games total with the honest adopted model (`ext_backtest --model trprroster`, 2026-12-21)
+`series_shape --model trprroster`: Bo3 a 0.995 kappa 7.5, Bo5 a 0.843 kappa 7.5; 2026 decider
+35.2% pred vs 35.1% actual (Bo3), 25.8% vs 24.4% (Bo5).
+| lead | n | market ll | model ll | rolling taker | 1st/2nd-half blend |
+|---|---|---|---|---|---|
+| at start | 2,047 | 0.6477 | 0.6393 | +4.3% [-3.6, +12.3] (236) | +6.2% [-8.6, +21.4] (109) |
+| 6h | 1,992 | 0.6435 | 0.6385 | +0.3% [-7.8, +8.2] (257) | +3.8% [-12.4, +19.7] (102) |
+Same picture as with gbm (actual lineups): the model forecasts totals better than the market,
+but wide spreads eat it; no taker rule is reliable. Trial count +4 looks.

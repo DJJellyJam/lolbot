@@ -191,6 +191,61 @@ def poly_game_rows(model, pev, lead_h, max_stale_h) -> pd.DataFrame:
     return pp
 
 
+def poly_prop_rows(model, pev, kind, lead_h, max_stale_h) -> pd.DataFrame:
+    """Per-game props: poly_fb ("First Blood in Game N?", outcome 0 = team_0 gets it) priced
+    by lolbot.props fb; poly_kills ("Total Kills Over/Under L in Game N?", outcome 0 = Over)
+    priced by the negative-binomial kills model. Both props models are monthly walk-forward."""
+    from lolbot.props import p_over
+    pm = pd.read_parquet(MK / "poly_ext_markets.parquet")
+    pm = pm[pm["market_type"] == {"poly_fb": "first_blood_game", "poly_kills": "kill_over_under_game"}[kind]].copy()
+    pm["game_num"] = pm["question"].str.extract(r"Game (\d+)", flags=re.I)[0].astype(float)
+    pm = pm.merge(pev.rename(columns={"event": "event_slug", "team": "ml_team_0", "opponent": "ml_team_1",
+                                      "x_is_a": "ml0_is_a"}), on="event_slug")
+    gp = pd.read_parquet(PROC / f"{model}_game_preds.parquet", columns=["gameid", "series_id", "game", "blue_key"])
+    games = pd.read_parquet(PROC / "games.parquet", columns=["gameid", "date", "gamelength", "series_id", "game"])
+    games = games.sort_values(["series_id", "game"])
+    games["prev_end"] = (games.groupby("series_id")["date"].shift(1)
+                         + pd.to_timedelta(games.groupby("series_id")["gamelength"].shift(1), unit="s"))
+    gp = gp.merge(games[["gameid", "date", "prev_end"]], on="gameid")
+    sp = pd.read_parquet(PROC / f"{model}_series_preds.parquet", columns=["series_id", "team_a"])
+    gp = gp.merge(sp, on="series_id")
+    d = pm.merge(gp.rename(columns={"game": "game_num"}), on=["series_id", "game_num"])
+    if kind == "poly_fb":
+        fb = pd.read_parquet(PROC / "fb_preds.parquet", columns=["gameid", "blue_got_fb", "p_blue_fb"])
+        d = d.merge(fb, on="gameid")
+        t0 = d["team_0"].str.strip()
+        d = d[(t0 == d["ml_team_0"]) | (t0 == d["ml_team_1"])].copy()
+        t0 = d["team_0"].str.strip()
+        x_is_a = np.where(t0 == d["ml_team_0"], d["ml0_is_a"].astype(bool), ~d["ml0_is_a"].astype(bool))
+        x_is_blue = np.where(x_is_a, d["team_a"] == d["blue_key"], d["team_a"] != d["blue_key"])
+        d["p_model"] = np.where(x_is_blue, d["p_blue_fb"], 1 - d["p_blue_fb"])
+        d["won"] = np.where(x_is_blue, d["blue_got_fb"], 1 - d["blue_got_fb"]).astype(float)
+    else:
+        kp = pd.read_parquet(PROC / "kills_preds.parquet", columns=["gameid", "total_kills", "mu", "r"])
+        d = d.merge(kp, on="gameid")
+        d = d[d["team_0"].str.strip().str.lower() == "over"].copy()
+        d["p_model"] = p_over(d["line"].to_numpy(), d["mu"].to_numpy(), d["r"].to_numpy())
+        d["won"] = (d["total_kills"] > d["line"]).astype(float)
+    d = d[d["p_model"].notna() & d["won"].notna()]
+    fin = d["final_0"].map(lambda v: 1.0 if v is not None and v > 0.99 else (0.0 if v is not None and v < 0.01 else np.nan))
+    ok = fin.notna()
+    print(f"{kind}: {len(pm)} linked markets, {len(d)} with model; settlement agrees "
+          f"{(fin[ok] == d.loc[ok, 'won']).mean():.1%} (n={ok.sum()})")
+    d["market"] = d["market_id"].astype(str)
+    d["start"] = d["date"]
+    d["cutoff"] = d["date"] - pd.Timedelta(hours=lead_h)
+    pp = last_before(_poly_prices(d["market"]), "market", d, pd.Timedelta(hours=max_stale_h))
+    ok = pp["prev_end"].isna() | (pp["ts"] >= pp["prev_end"])
+    print(f"{kind}: {len(pp)} priced, {(~ok).sum()} dropped (price older than previous game's end)")
+    pp = pp[ok].copy()
+    pp["p_mkt"] = pp["price_0"]
+    pp["bid"], pp["ask"], pp["spread"] = np.nan, np.nan, np.nan
+    pp["x_is_a"] = True
+    pp["series_id"] = pp["gameid"]  # bet unit = one game (several kill lines per game share it)
+    pp["venue"] = kind
+    return pp
+
+
 def build(model, venues, start, lead_h, max_stale_h) -> pd.DataFrame:
     info = _series_info(model)
     info = info.merge(pd.read_parquet(PROC / f"{model}_series_preds.parquet", columns=["series_id"]), on="series_id")
@@ -206,6 +261,9 @@ def build(model, venues, start, lead_h, max_stale_h) -> pd.DataFrame:
             out.append(poly_series_rows(info, pev, v, lead_h, max_stale_h))
     if "poly_game" in venues and (MK / "poly_ext_markets.parquet").exists():
         out.append(poly_game_rows(model, pev, lead_h, max_stale_h))
+    for v in ("poly_fb", "poly_kills"):
+        if v in venues and (MK / "poly_ext_markets.parquet").exists():
+            out.append(poly_prop_rows(model, pev, v, lead_h, max_stale_h))
     rows = pd.concat([o for o in out if len(o)], ignore_index=True)
     rows = rows[(rows["start"] >= pd.Timestamp(start, tz="UTC")) & (rows["p_mkt"] > 0.01) & (rows["p_mkt"] < 0.99)]
     return rows
