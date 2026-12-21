@@ -105,8 +105,9 @@ def _poly_prices(ids) -> pd.DataFrame:
     pr = pd.read_parquet(MK / "poly_ext_prices.parquet").rename(columns={"market_id": "market"})
     pr["market"] = pr["market"].astype(str)
     pr = pr[pr["market"].isin(set(ids))]
+    pr["bucket_start"] = pr["ts"]
     pr["ts"] = pr["ts"] + pd.to_timedelta(pr["resolution_s"].fillna(0), unit="s")  # bucket END
-    return pr[["market", "ts", "price_0"]].dropna()
+    return pr[["market", "ts", "bucket_start", "price_0"]].dropna()
 
 
 def _final_won(x) -> float:
@@ -178,8 +179,9 @@ def poly_game_rows(model, pev, lead_h, max_stale_h) -> pd.DataFrame:
     d["start"] = d["date"]
     d["cutoff"] = d["date"] - pd.Timedelta(hours=lead_h)
     pp = last_before(_poly_prices(d["market"]), "market", d, pd.Timedelta(hours=max_stale_h))
-    # Bucket END must be after the previous game ended (the model knows its result).
-    ok = pp["prev_end"].isna() | (pp["ts"] >= pp["prev_end"])
+    # The whole bucket (not just its end) must come after the previous game ended: a 3h
+    # bucket ending after it can still carry a price set before that game's result.
+    ok = pp["prev_end"].isna() | (pp["bucket_start"] >= pp["prev_end"])
     print(f"poly_game: {len(pp)} priced, {(~ok).sum()} dropped (price older than previous game's end); "
           f"by game: {pp[ok]['game_num'].value_counts().sort_index().to_dict()}")
     pp = pp[ok].copy()
@@ -235,7 +237,9 @@ def poly_prop_rows(model, pev, kind, lead_h, max_stale_h) -> pd.DataFrame:
     d["start"] = d["date"]
     d["cutoff"] = d["date"] - pd.Timedelta(hours=lead_h)
     pp = last_before(_poly_prices(d["market"]), "market", d, pd.Timedelta(hours=max_stale_h))
-    ok = pp["prev_end"].isna() | (pp["ts"] >= pp["prev_end"])
+    # The whole bucket (not just its end) must come after the previous game ended: a 3h
+    # bucket ending after it can still carry a price set before that game's result.
+    ok = pp["prev_end"].isna() | (pp["bucket_start"] >= pp["prev_end"])
     print(f"{kind}: {len(pp)} priced, {(~ok).sum()} dropped (price older than previous game's end)")
     pp = pp[ok].copy()
     pp["p_mkt"] = pp["price_0"]

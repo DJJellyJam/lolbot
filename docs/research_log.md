@@ -480,3 +480,33 @@ paper-tracking. Trial count: +12 market looks (3 edge sources x 4 thresholds), a
 | 6h | 1,992 | 0.6435 | 0.6385 | +0.3% [-7.8, +8.2] (257) | +3.8% [-12.4, +19.7] (102) |
 Same picture as with gbm (actual lineups): the model forecasts totals better than the market,
 but wide spreads eat it; no taker rule is reliable. Trial count +4 looks.
+
+### Polymarket series-shape, per-game and prop markets (`ext_backtest --model trprroster`, 2026-12-21)
+Backfill complete (41,990 ext markets, 383,851 price points). Settlement agrees with OE on
+99.6-100% of linked markets. Props models (fb, kills) are monthly walk-forward.
+
+**Leak found and fixed:** prop/per-game history mostly comes in 3h buckets (resolution
+300s: 164k points, 1800s: 79k, 10800s: 139k). The game-2+ guard checked the bucket END
+against the previous game's end, so a 3h bucket could carry a price set before the previous
+result the model already knows (game-2+ per-game winners showed +81%). The guard now
+requires the bucket START after the previous game ended; this drops almost all game-2+ rows
+(per-game winners kept: game 1 1,603, games 2-4: 51).
+
+| venue | n | market ll | model ll | rolling ROI (90% CI), bets |
+|---|---|---|---|---|
+| poly_total | 1,546 | 0.6365 | 0.6429 | +10.7% [-1.8, +22.3] (104) |
+| poly_handicap | 1,395 | 0.6313 | 0.6548 | +28.4% [+7.9, +49.2] (78) |
+| poly_game (game 1 mostly) | 1,620 | 0.6058 | 0.6115 | +35.0% [+18.4, +50.7] (80) |
+| poly_fb | 492 | 0.6998 | 0.6948 | +21.1% [-2.2, +44.6] (68) |
+| poly_kills | 614 | 0.6815 | 0.6783 | +24.2% [+2.2, +45.9] (72) |
+
+**Not credible as is.** The market is the better forecaster on totals, handicaps and
+per-game winners, yet high-threshold bets show large ROI: the signature of prices that
+were not executable. Polymarket's price history is a mid or last-trade series in 3h
+buckets with an assumed 1c cost; thin prop books likely had much wider asks. Price-age
+check (edge >= 0.10, one bet per unit): per-game winners +8.6% with price age <= 1h (85)
+vs +19.1% older (340); handicap +25.0% (76) vs +13.2%; kills +52.9% (19) vs +31.4%.
+Fresh samples are small. Also still subject to the Tradability caveat (international
+Polymarket). **Decision: nothing adopted.** The next step needs real order-book snapshots of
+these markets (`price_logger --include-props` on a schedule) before any of this counts.
+Trial count: +5 venues x 3 rules = 15 looks, about 111 in all.
