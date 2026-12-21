@@ -149,7 +149,11 @@ def main(argv=None) -> int:
         return 0
     if a.what == "rosterchanges":
         df = roster_changes(a.since or "2023-06-01")
-        df.to_parquet(OUT / "roster_changes.parquet", index=False)
+        old = OUT / "roster_changes.parquet"
+        if a.since and old.exists():  # incremental refresh: keep older rows, replace the window
+            prev = pd.read_parquet(old)
+            df = pd.concat([prev[prev["date"] < pd.Timestamp(a.since, tz="UTC")], df], ignore_index=True)
+        df.to_parquet(old, index=False)
         print(f"roster changes: {len(df):,} rows {df['date'].min()} .. {df['date'].max()}")
         print(df["direction"].value_counts().to_dict(), df["role"].value_counts().head(8).to_dict())
     else:

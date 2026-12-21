@@ -51,10 +51,13 @@ USE_CHAMP_FEATURES = False
 _CHAMP = ("_pool_", "_champ_fit")
 
 
+ENABLE: set[str] = set()  # columns switched on individually (gbm --enable)
+
+
 def feature_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     diff = [c for c in df.columns if c.startswith("diff_")
-            and (USE_ROLE_FEATURES or not any(r in c for r in _ROLES))
-            and (USE_CHAMP_FEATURES or not any(r in c for r in _CHAMP))]
+            and (c in ENABLE or ((USE_ROLE_FEATURES or not any(r in c for r in _ROLES))
+                                 and (USE_CHAMP_FEATURES or not any(r in c for r in _CHAMP))))]
     X = df[diff].copy()
     X["playoffs"] = df["playoffs"].astype(float)
     X["game_num"] = df["game"].astype(float)
@@ -178,7 +181,10 @@ def main(argv=None) -> int:
     ap.add_argument("--side-intercept", action="store_true",
                     help="old behaviour: series Platt with an intercept (learns game-1 blue side; "
                          "only valid when sides are known before betting)")
+    ap.add_argument("--enable", action="append", default=[],
+                    help="switch on one normally-excluded diff_ column (e.g. diff_p_pool_depth)")
     a = ap.parse_args(argv)
+    ENABLE.update(a.enable)
     if a.lastlineup and "last" not in a.alt:
         a.alt.append("last")
 
@@ -205,8 +211,16 @@ def main(argv=None) -> int:
     for kind in a.alt:
         alt = pd.read_parquet(PROC / f"game_features_{kind}lineup.parquet")
         if extra_cols:
-            alt = alt.drop(columns=[c for c in extra_cols if c in alt.columns]).merge(
-                df[["gameid"] + extra_cols], on="gameid", how="left")
+            ex_alt = df[["gameid"] + extra_cols].copy()
+            for nm in a.extra:  # lineup-dependent extras ship a version per assumed lineup
+                fk = PROC / f"extra_features_{nm}_{kind}.parquet"
+                if fk.exists():
+                    ek = pd.read_parquet(fk).set_index("gameid")
+                    ex_alt = ex_alt.set_index("gameid")
+                    ex_alt.loc[ek.index.intersection(ex_alt.index), ek.columns] = ek.loc[ek.index.intersection(ex_alt.index)]
+                    ex_alt = ex_alt.reset_index()
+                    print(f"  {nm}: {kind}-lineup version used for the {kind} frame")
+            alt = alt.drop(columns=[c for c in extra_cols if c in alt.columns]).merge(ex_alt, on="gameid", how="left")
         Xa, _ = feature_frame(alt)
         for c in extra_cols:
             if c.startswith("x_"):

@@ -9,7 +9,7 @@ Pipeline for matches that have not been played:
      player_form), ratings via run_hybrid (unplayed games update nothing).
   4. a final LightGBM trained on every game before `asof` (same params / tree count as the
      backtested model), side-neutral game probability -> best-of -> per-best-of Platt
-     calibration fitted on 2024-25 of the last-lineup backtest (gbmlast) -> series shape.
+     calibration fitted on 2024-25 of the honest backtest (CALIB_SOURCE) -> series shape.
 
     python -m lolbot.live picks [--hours 48]     # model vs current prices, no orders
     python -m lolbot.live replay --date 2026-08-15   # pretend it is that date: check vs backtest
@@ -35,7 +35,7 @@ from sklearn.linear_model import LogisticRegression
 from lolbot.evaluate import series_prob
 from lolbot.features import team_form
 from lolbot.gbm import PARAMS, TRAIN_START, _params, _predict, feature_frame
-from lolbot.lineups import POS, _best_hybrid, lineup_features, player_states
+from lolbot.lineups import POS, _best_hybrid, lineup_features, player_states, roster_adjusted
 from lolbot.matching import norm, sim
 from lolbot.ratings import platt_fit, run_hybrid
 from lolbot.series_shape import VALID, fit as shape_fit, score_labels, score_probs
@@ -43,6 +43,11 @@ from lolbot.series_shape import VALID, fit as shape_fit, score_labels, score_pro
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 PAPER = ROOT / "data" / "paper"
+# The live model = the honest backtest adopted on 2026-12-20 (research_log, part B):
+# roster-adjusted lineups (H1) + patch-adaptation features (H4), side-neutral calibration.
+LIVE_NAME = "trpr"            # tree count from <LIVE_NAME>_model.txt
+LIVE_EXTRAS = ("patch",)      # lolbot.extra_features sets merged into training and live rows
+CALIB_SOURCE = "trprroster"   # series preds whose 2024-25 part fits the calibration
 UA = {"User-Agent": "lolbot-research/0.1 (read-only)", "Accept": "application/json"}
 
 
@@ -57,8 +62,23 @@ def _last_lineup(games: pd.DataFrame, team_key: str, before: pd.Timestamp) -> li
     return [r[f"{s}_{p}"] for p in POS]
 
 
+def _roster_adjust_many(lineups: dict, games: pd.DataFrame, pg: pd.DataFrame, rc: pd.DataFrame,
+                        asof: pd.Timestamp) -> dict:
+    """lineups: {(gameid, side, team_key): [5 player keys]}. Applies announced roster moves
+    with lineups.roster_adjusted in one call (same rule as the backtest)."""
+    rows = []
+    for (gid, side, team), lu in lineups.items():
+        g = games[(games["blue_key"] == team) | (games["red_key"] == team)]
+        prev_date = g["date"].max() if len(g) else pd.NaT
+        for pos, pk in zip(POS, lu):
+            rows.append((gid, side, asof, team, pos, pk, prev_date))
+    last = pd.DataFrame(rows, columns=["gameid", "side", "date", "team_key", "position", "player_key", "prev_date"])
+    adj = roster_adjusted(last, rc, pg, 0.0)
+    got = {(g, s, p): k for g, s, p, k in zip(adj["gameid"], adj["side"], adj["position"], adj["player_key"])}
+    return {key: [got.get((key[0], key[1], p)) for p in POS] for key in lineups}
+
 def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame, tg: pd.DataFrame,
-                 pg: pd.DataFrame, states: pd.DataFrame | None = None) -> pd.DataFrame:
+                 pg: pd.DataFrame, states: pd.DataFrame | None = None, use_roster: bool = True) -> pd.DataFrame:
     """matchups: team_a, team_b (OE keys), start (UTC), best_of, league. Team A is put on
     blue; predictions are made side-neutral afterwards. Only data before `asof` is used."""
     games = games[games["date"] < asof]
@@ -88,8 +108,23 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
     if states is None:
         states = player_states(pg)
     tgt, lineups = [], {}
+    overlap = {}
+    rcf = ROOT / "data" / "leaguepedia" / "roster_changes.parquet"
+    rc = pd.read_parquet(rcf) if (use_roster and rcf.exists()) else None
+    raw = {}
     for r in m.itertuples(index=False):
-        la, lb = _last_lineup(games, r.team_a, asof), _last_lineup(games, r.team_b, asof)
+        raw[(r.gameid, "Blue", r.team_a)] = _last_lineup(games, r.team_a, asof)
+        raw[(r.gameid, "Red", r.team_b)] = _last_lineup(games, r.team_b, asof)
+    adj = raw
+    if rc is not None:
+        # Same rule as the backtest (lineups.roster_adjusted): Leaguepedia moves dated at
+        # least 24h before now and after the team's previous game.
+        adj = _roster_adjust_many(raw, games, pg, rc, asof)
+    ov = {k: (float(len(set(filter(None, adj[k])) & set(filter(None, raw[k])))) if any(raw[k]) else 5.0) for k in raw}
+    for r in m.itertuples(index=False):
+        ka, kb = (r.gameid, "Blue", r.team_a), (r.gameid, "Red", r.team_b)
+        la, lb = adj[ka], adj[kb]
+        overlap[r.gameid] = (ov[ka], ov[kb])
         lineups[r.gameid] = (la, lb)
         for side, team, lu in (("Blue", r.team_a, la), ("Red", r.team_b, lb)):
             for pos, pk in zip(POS, lu):
@@ -103,8 +138,9 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
             out[f"{pre}_{c}"] = x[c]
     for c in pcols:
         out[f"diff_{c}"] = out[f"blue_{c}"] - out[f"red_{c}"]
-    out["blue_p_overlap_prev"] = out["red_p_overlap_prev"] = 5.0
-    out["diff_p_overlap_prev"] = 0.0
+    out["blue_p_overlap_prev"] = [overlap.get(g, (5.0, 5.0))[0] for g in out.index]
+    out["red_p_overlap_prev"] = [overlap.get(g, (5.0, 5.0))[1] for g in out.index]
+    out["diff_p_overlap_prev"] = out["blue_p_overlap_prev"] - out["red_p_overlap_prev"]
 
     # 3) ratings: append result-less games with those lineups; nothing updates on them.
     syn_g = pd.DataFrame({"gameid": m["gameid"], "date": m["start"], "league": m["league"],
@@ -118,6 +154,14 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
     out["diff_rating"] = (hp["s_blue"] - hp["s_red"]).to_numpy()
     out["playoffs"] = False
     out["game"] = 1
+    # 4) extra feature sets (same builders as training, on history + the synthetic games)
+    if "patch" in LIVE_EXTRAS:
+        from lolbot.extra_features import patch_features
+        lp = games.sort_values("date").groupby("league")["patch"].last()
+        syn_p = syn_g.assign(patch=syn_g["league"].map(lp).fillna(games.sort_values("date")["patch"].iloc[-1]))
+        pf = patch_features(pd.concat([games, syn_p], ignore_index=True)).set_index("gameid")
+        for c in pf.columns:
+            out[c] = pf.loc[out.index, c].to_numpy()
     out["lineup_a"] = [lineups[g][0] for g in out.index]
     out["lineup_b"] = [lineups[g][1] for g in out.index]
     return out.reset_index()
@@ -127,13 +171,16 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
 
 def final_model(asof: pd.Timestamp, gf: pd.DataFrame) -> lgb.Booster:
     """LightGBM on every game from TRAIN_START to asof, with the backtested tree count."""
-    n_trees = lgb.Booster(model_file=str(PROC / "gbm_model.txt")).num_trees()
+    n_trees = lgb.Booster(model_file=str(PROC / f"{LIVE_NAME}_model.txt")).num_trees()
     d = gf[(gf["date"] >= pd.Timestamp(TRAIN_START, tz="UTC")) & (gf["date"] < asof)]
+    for nm in LIVE_EXTRAS:
+        ex = pd.read_parquet(PROC / f"extra_features_{nm}.parquet")
+        d = d.drop(columns=[c for c in ex.columns if c != "gameid" and c in d.columns]).merge(ex, on="gameid", how="left")
     X, _ = feature_frame(d)
     return lgb.train(_params(X), lgb.Dataset(X, d["blue_win"].astype(int)), num_boost_round=n_trees)
 
 
-def calibrators(source: str = "gbmlast") -> tuple[dict, dict]:
+def calibrators(source: str = CALIB_SOURCE) -> tuple[dict, dict]:
     """Per-best-of Platt (series) and series-shape parameters, fitted on 2024-25 of the
     backtest whose inputs match live use (last-known lineups)."""
     sp = pd.read_parquet(PROC / f"{source}_series_preds.parquet")
@@ -204,12 +251,12 @@ def replay(date: str, days: int = 3) -> None:
     pr = predict(feats, model, platt, shape)
     pr["real_series"] = mu["real_series"].to_numpy()
     pr["a_win"] = mu["a_win"].to_numpy()
-    bt = pd.read_parquet(PROC / "gbmlast_series_preds.parquet").set_index("series_id")
+    bt = pd.read_parquet(PROC / f"{CALIB_SOURCE}_series_preds.parquet").set_index("series_id")
     pr["bt_p_series_a"] = bt.reindex(pr["real_series"])["p_series_a"].to_numpy()
     # bt orientation: team_a in series.parquet is the same team_a used here
     ok = pr["bt_p_series_a"].notna()
     d = (pr.loc[ok, "p_series_a"] - pr.loc[ok, "bt_p_series_a"]).abs()
-    print(f"  live vs backtest (gbmlast) p_series: n={ok.sum()}, mean abs diff {d.mean():.3f}, "
+    print(f"  live vs backtest ({CALIB_SOURCE}) p_series: n={ok.sum()}, mean abs diff {d.mean():.3f}, "
           f"median {d.median():.3f}, 90th pct {d.quantile(.9):.3f}")
     from lolbot.evaluate import scores
     print("  live-style predictions vs results:", scores(pr.loc[ok, "a_win"], pr.loc[ok, "p_series_a"]))
@@ -218,7 +265,7 @@ def replay(date: str, days: int = 3) -> None:
 
 # ----------------------------------------------------------------------------- strategy
 
-def write_strategy(rows_file: str = "backtest_rows_gbmlastN.parquet", min_bets: int = 40) -> dict:
+def write_strategy(rows_file: str = f"backtest_rows_{CALIB_SOURCE}.parquet", min_bets: int = 40) -> dict:
     """Freeze the betting rule the rolling backtest would use next: per venue, the
     market/model blend fitted on all history and the threshold + league scope with the
     best historical ROI (>= min_bets bets). Written to data/paper/strategy.json."""
@@ -328,6 +375,13 @@ def team_index(tg: pd.DataFrame, asof: pd.Timestamp, days: int = 180) -> dict:
         d = d.sort_values("date")
         idx[key] = {"names": {norm(n) for n in d["teamname"].dropna()}, "league": d["league"].iloc[-1],
                     "last": d["date"].iloc[-1]}
+    # Leaguepedia names for the same teams (lolbot.identity): renamed / rebranded teams
+    # match market names before their first game under the new name reaches OE.
+    af = ROOT / "data" / "leaguepedia" / "team_aliases.json"
+    if af.exists():
+        for lp_name, key in json.loads(af.read_text(encoding="utf-8")).items():
+            if key in idx:
+                idx[key]["names"].add(norm(lp_name))
     return idx
 
 

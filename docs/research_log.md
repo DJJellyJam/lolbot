@@ -241,3 +241,105 @@ merged into every frame), `gbm --alt roster` (lineup features).
 - **H8 Game-1 side known in advance.** Kalshi prices the game-1 blue side at ~0 while it
   wins 52-53%; if a public schedule (Leaguepedia MatchSchedule Team1) reliably names the
   game-1 blue side before betting, the side intercept becomes legitimate (+~3 points).
+
+### Results so far (part B; honest previous-lineup features, 2024-25 walk-forward, paired)
+| Trial | series log loss (base 0.5757) | diff (SE) | ECE (base 0.0216) | games 2+ diff (SE) | verdict |
+|---|---|---|---|---|---|
+| H4 patch adaptation (`--extra patch`) | 0.5747 | -0.00098 (0.00024), t -4.1 | 0.0216 | -0.00018 (0.00031) | **keep** (pending CLV check) |
+| H5 schedule/travel (`--extra schedule`) | 0.5757 | -0.00001 (0.00016) | 0.0218 | +0.00020 (0.00020) | drop |
+| H6 side by patch (`--extra side`) | 0.5761 | +0.00034 (0.00019) | 0.0218 | -0.00005 (0.00024) | drop (no per-game gain either) |
+
+- **H2 season-start reset** (hybrid rating, honest previous lineups, 36 settings; game-level
+  log loss on series first games): current (regress 0.4, new player -200, new team -100):
+  openers 2024-25 0.6114, rest 0.6063, 2026 openers 0.6419. Best on 2024-25 openers
+  (regress 0.4, new player -300, new team -200): openers 0.6072 (-0.004) but rest 0.6085
+  (+0.002); weighted over all games +0.001 worse; 2026 openers 0.6405 (-0.001). **Dropped**
+  (mixed). Openers are mainly a lineup problem, not a rating-reset problem.
+- **Season openers** (first 28 days of leagues starting Jan-Feb), series log loss:
+  honest model 2024 0.5795 vs rest 0.5755; 2025 0.5834 vs 0.5737; 2026 0.5847 vs 0.5600.
+  Kalshi 2026 openers at 6h: market 0.639, model 0.643 (vs 0.554 / 0.571 the rest of the
+  year): both are much worse at season start and the model has no edge there.
+- **H3 transfers, diagnostic** (gbm residual win - p per team-game, 2024-26, actual
+  lineups): teams fielding a player in his first 20 games after moving to a weaker tier
+  beat the model by +2.1 points (1 mover, se 0.6) / +1.6 (2+); every year +1.7 to +2.0.
+  Moving up: -0.3 to -0.9 (not significant). Mechanism: the yearly rating regression pulls a
+  player toward his NEW league's mean. Feature `--extra movers` built from the assumed
+  lineup (previous or roster-adjusted) and the team's league; trial running.
+- **Roster moves (H1 data)**: with the 24h rule, announced Leaguepedia moves change 3.1% of
+  series-first-game lineups, while 25.7% actually differ from the previous game: announced
+  moves explain only a small part of lineup changes (most are subs/benchings decided late).
+
+### 2027 team identity (`lolbot.identity`, Leaguepedia 2027 rosters + roster moves)
+- 53 teams in the January main events (LCK Cup, LPL League Cup, LEC Winter, LCS Lock-In,
+  CBLOL Cup): all but 4 match an OE team by name. No history: OpTic Gaming (LCS; 2 of 5
+  players have OE history), Trace Esports (LPL; 3 known), plus "TBD" and Xi Lai Gaming (LPL
+  League Cup, no roster yet). These are rated from their players' histories (80% of
+  strength), team rating starts at league mean - 100; unknown players at league mean - 200.
+- "Same name, rebuilt roster" (<=1 player from the 2026 lineup): BNK FEARX, Kiwoom DRX,
+  Nongshim RedForce (LCK), Disguised, FlyQuest (LCS), Keyd Stars (CBLOL), Top Esports, Weibo
+  (LPL), GIANTX, SK Gaming, Team Heretics, Team Vitality (LEC) and more. Player ratings
+  follow the players, but TEAM FORM features carry the 2026 team's stats: a known weak spot
+  at season start (candidate: decay team form by roster overlap).
+- Lower-tier leagues: 77 teams with moves since Oct 2026 are new or unmatched (34 with no
+  player history at all). Many 2027 LPL/CBLOL rosters are still incomplete on Leaguepedia;
+  rerun `python -m lolbot.leaguepedia season` and `python -m lolbot.identity` in January.
+- `data/leaguepedia/team_aliases.json` (Leaguepedia name -> OE key) now feeds live team
+  mapping.
+
+### 2027 rule and format changes (web sources, to re-check in January)
+- LEC 2027: three splits, no Bo1 (Bo3 round robin, Bo5 playoffs), Fearless + "First
+  Selection" (a team chooses side OR first pick) carry over.
+- LCK Cup 2027: 10 teams, two groups, Hard Fearless.
+- LPL 2027: split 1 replaced by a 16-team "League Cup" in four city conferences, amateur
+  teams included (new teams with no history), home-and-away Bo5 quarterfinals.
+- LCP 2027: becomes a bracket stage fed by PCS/VCS/LJL qualifiers (league labels change).
+- LCS 2027 Lock-In: 8 teams (two groups, Bo3); CBLOL Cup: Bo1 round robin, Bo5 playoffs.
+- Impact on variables: best-of mix shifts (more Bo3 in LEC, Bo1 in CBLOL) - handled per
+  best-of. "First Selection" means the team with priority may take first pick instead of
+  blue side, so game-1 side is decided at the draft: another reason the side intercept
+  must stay off unless the side is published in advance. Game number keeps its meaning;
+  Fearless (already in 2025-26 data) makes later games depend on pool depth (H7).
+
+### Polymarket US (web, unverified affiliate sources)
+- polymarket.us lists LoL match markets (including minor leagues) and futures; reported
+  $5k liquidity rewards per LoL/CS2 match; taker fee ~0.07*P*(1-P) from Nov 2026, makers 0.
+- Illinois availability: sources conflict. Our backtest uses the international venue only.
+  Polymarket results stay UNVERIFIED.
+- **H6b (added after the game-number check, before testing).** Blue-side value by game
+  number moves with side-selection rules (major leagues, game-2 blue win: 2025 47%, 2026
+  60%); a rolling pre-game blue win rate per game number (all leagues and per tier)
+  tracks these shifts faster than monthly retraining and improves per-game predictions.
+
+### Part B results, round 2 (paired vs `trbase`, 2024-25 walk-forward, 11,010 series)
+| Trial | lineups | series log loss | diff (SE, t) | ECE | verdict |
+|---|---|---|---|---|---|
+| base | previous | 0.5757 | - | 0.0216 | |
+| **H1 roster-adjusted lineups** | roster | 0.5720 | -0.0037 (0.0013, t -2.8) | 0.0213 | **keep** |
+| H3 movers | previous | 0.5752 | -0.0005 (0.0004, t -1.2) | 0.0216 | drop |
+| H3 movers | roster | 0.5715 vs 0.5720 | -0.0006 (0.0004, t -1.4) | 0.0210 | drop |
+| **H1 + H4 patch** (`trpr`) | roster | 0.5710 | -0.0010 vs roster (0.0002, t -4.1) | 0.0210 | **keep (adopted)** |
+| H1 + H4 + H3 (`trpm`) | roster | 0.5706 | -0.0014 vs roster (0.0005, t -3.2) | 0.0209 | movers part not significant |
+| H7 Fearless pool depth | actual (games 3-5, 2025) | per game -0.00075 (0.0006) | | | drop (series figure invalid: alt frames carry actual-lineup pool features) |
+| H6b blue rate by game number | previous | 0.5754 | -0.0003 (0.0002); per game 1/2/3-5: -0.0003/-0.0001/-0.0003, all n.s. | 0.0216 | drop |
+| H8 Leaguepedia Team1 = game-1 blue? | | Team1 is game-1 blue in 49.1% of 4,495 matched 2026 series (LJL 82%, LAS 86%, LCS 30%) | | | drop: the schedule does not reveal sides; side intercept stays off |
+
+Movers were the strongest diagnostic (+2 points residual) but add little once player
+form across teams is in the model; worth revisiting with a real league-strength scale.
+
+**2026 market check of the kept set (Kalshi, 6h, rolling; 3 more looks at 2026):**
+| model | bets | ROI [90% CI] | mean CLV (t) | CLV>0 | Polymarket (unverified) |
+|---|---|---|---|---|---|
+| trbaselast (= gbmlastN) | 213 | +7.1% [-3.0, +16.8] | +1.73c (2.8) | 61% | +3.0% |
+| trbaseroster (H1) | 292 | +5.3% [-1.5, +12.4] | +1.37c (3.0) | 63% | +6.5% |
+| **trprroster (H1+H4, adopted)** | 287 | **+8.3% [+1.1, +15.8]** | +1.60c (3.2) | 65% | +11.6% [-0.3, +23.2] |
+CLV is not worse (per-bet mean within noise, t higher). Adopted as the live model
+(`live.LIVE_NAME = "trpr"`, `CALIB_SOURCE = "trprroster"`, roster moves and patch
+features computed live, strategy refrozen: Kalshi minor leagues, edge >= 6c).
+Breakdown of the adopted model's Kalshi bets: majors +30% (37 bets), minors +5.1% (250);
+underdogs +24.5% (97), favourites +4.5% (190); <20c -61% (18 bets) - excluding them +9.4%;
+profit +13.9u, without the best month +6.0u, **without the best 2 months +1.1u** (time-
+concentrated), without the best league +11.0u, without the best 3 leagues +6.2u.
+Horse race unchanged (model coef t 10.8 at 12h, 5.8 at 6h, 1.4 at 1h).
+Live replay (2026-08-15, 44 series): live vs backtest mean |diff| 0.014 (was 0.007): live
+assumes the league's latest patch and playoffs = False (3 of 44 were playoffs); both are
+real live-information gaps, not bugs.
