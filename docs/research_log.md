@@ -393,3 +393,59 @@ the live code (2026-04-12, 2026-07-18, 2026-08-14 ran clean).
   breakdown / blend / 8 integrity rules on gbmlast and gbmlastN, sum-to-1 blends x2, 3 kept-
   set checks, Polymarket US re-cost x2, opener split). Kept features were chosen on
   2024-25, not on these looks; the strategy rule itself (thresholds, minor scope) was.
+
+## Draft and ban variables. Hypotheses written BEFORE testing (2026-12-21)
+
+Data: Oracle's Elixir team rows carry ban1-5 (bans made BY that team) and player rows the
+champion played. All player states use games strictly before the one predicted; for
+series first games they are computed for the assumed lineup (previous or roster-adjusted),
+same honest setup and gate as part B (2024-25 walk-forward series log loss and ECE).
+
+- **H10 Ban absorption.** A player's "top champions" (top 3 by recency-weighted picks)
+  draw enemy bans; the recency-weighted average number of enemy bans per game spent on
+  them, summed over the team, measures how much the opponent must respect the team in
+  draft. Teams that absorb more bans are stronger than their form says.
+- **H11 Ban resilience.** Players whose results (win vs expectation, gold diff at 15) hold
+  up when their top 2 champions are banned are worth more; the shrunk difference between
+  banned-out and available games adds information.
+- **H12 Meta-weighted Fearless pool depth.** The number of distinct champions a player has
+  played well recently, each weighted by its strength on the current patch, matters more
+  in games 3-5 of Fearless series than raw pool depth (H7, no gain).
+- Overlap check for H10-H12: correlation with the existing player-form and champion-pool
+  variables, and the paired gain over the adopted model.
+- **H13 Post-draft game model.** After the draft, per-map win probability improves on the
+  pre-draft probability by adding each player's proficiency on the champion actually
+  picked (games on it, recent results on it, its patch strength) and whether a player was
+  banned off his best champion.
+- **H14 Draft-window pricing.** Kalshi KXLOLMAP prices move in the minutes after a draft
+  locks; the post-draft model beats the last price before the game starts.
+- Data check (done): Kalshi serves 1-minute candles (`period_interval=1`) and trade lists
+  for KXLOLMAP, archived and recent markets alike; backfill started
+  (`market_history kalshi-minute`).
+
+### Draft and ban results (2024-25 gate, paired vs the adopted model trpr, honest lineups)
+Overlap with existing variables (2024+ games; R^2 of the new variable on 10 existing
+player-form / pool variables): absorb 0.13, resilience 0.03-0.06, meta depth 0.80 (corr
+0.85 with player win rate; the meta weighting barely changes it: corr 1.00 with the
+unweighted count).
+| variable | series d log loss, roster (t) | previous lineup (t) | games 2+ | decision |
+|---|---|---|---|---|
+| H10 ban absorption | +0.00009 (0.5) | +0.00008 (0.4) | -0.00008 | dropped |
+| H11 ban resilience | +0.00053 (2.6, worse) | +0.00051 (2.5) | +0.00024 | dropped |
+| H12 meta-weighted Fearless depth | -0.00010 (-0.5) | -0.00009 (-0.5) | games 3-5: +0.00015 (0.0004) | dropped |
+Absorption is mostly new information but does not predict; resilience is noise that hurts;
+meta depth is a disguised player-quality measure the model already has.
+
+### H13 post-draft game model (`lolbot.draft postmodel`, monthly walk-forward logistic on
+logit(pre-draft p, actual lineup) + draft diffs; 18,105 games 2024-25, 9,992 in 2026)
+| added to pre-draft p | 2024-25 d log loss (t) | ECE | 2026 d (t) |
+|---|---|---|---|
+| games on the champion picked | -0.00005 (-0.3) | 0.0096 | -0.00006 |
+| win rate on the champion picked | -0.00008 (-0.5) | 0.0116 | +0.00020 |
+| champion strength on this patch | **-0.00129 (-4.0)** | 0.0094 | **-0.00166 (-3.2)** |
+| players on a top-3 champion | +0.00015 | 0.0092 | +0.00005 |
+| player's best champion banned | +0.00004 | 0.0089 | +0.00003 |
+| all together | -0.00145 (-3.6) | 0.0126 (worse) | -0.00163 |
+Keep only champion patch strength (all-together does not beat it and calibrates worse).
+Player proficiency on the picked champion adds nothing beyond the pre-draft pool features.
+The post-draft gain is small: log loss 0.6068 -> 0.6056 per game.
