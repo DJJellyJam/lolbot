@@ -381,3 +381,15 @@ lost to the market (0.654 vs 0.639). Live logs openers but does not pick them un
 `--include-openers`.
 **End-to-end test**: `live picks --simulate <time>` replays archived Kalshi prices through
 the live code (2026-04-12, 2026-07-18, 2026-08-14 ran clean).
+- **H9 coaching changes** (`--extra coach`, 7,501 Leaguepedia coach moves since 2023-06,
+  "new coach / new head coach in the last 60 days", roster lineups + patch): series
+  +0.00014 (SE 0.0002) vs the adopted model; openers +0.00004 (0.0005). **Dropped.**
+
+### Trial count update (2026-12-21)
+- Feature trials gated on 2024-25 only: 11 (H1, H3 x2, H4, H4+H1, H4+H1+H3, H5, H6, H6b,
+  H7, H9) + H2 (36-setting grid) + H8 (data check). Their gbm runs also print 2026 test log
+  loss, which was not used for decisions.
+- Looks at 2026 MARKET results: about 80 so far (the ~50 before this review, plus: CLV /
+  breakdown / blend / 8 integrity rules on gbmlast and gbmlastN, sum-to-1 blends x2, 3 kept-
+  set checks, Polymarket US re-cost x2, opener split). Kept features were chosen on
+  2024-25, not on these looks; the strategy rule itself (thresholds, minor scope) was.
