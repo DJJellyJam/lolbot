@@ -810,3 +810,58 @@ right. Model `trlpl`.
     from Leaguepedia's missing stats (gold/XP/CS diffs).
 - Next: rerun with maps from all of Jan–Jul (as live use will have), queued for when the
   2026 backfill completes.
+
+## Part E (2026-12-21, after third review). Hypotheses written BEFORE testing
+
+Same gating as before. Model variables: 2024-25 walk-forward series log loss AND ECE must
+improve with honest lineups, and 2026 Kalshi CLV must not get worse. Venue/execution rules
+are tested once on the stated window; no thresholds are tuned on it (fixed in advance below).
+
+- **H19 Best execution across venues.** For each bet the adopted rule wants (rolling blend,
+  6 h, and the frozen rule minor/≥6c), buying the side on whichever of Kalshi and Polymarket
+  US is cheaper after fees raises return per bet versus Kalshi alone and versus Polymarket
+  US alone, on Jul–Oct 2026 where both venues have prices. Fees: Kalshi's verified series
+  fee; Polymarket US API taker θ 0.0695 (and app θ 0.11 as a sensitivity). The edge
+  threshold is applied per venue to that venue's all-in cost; the bet is placed where the
+  edge is largest. Fixed in advance: lead 6 h, same blend and min-edge as the frozen rule.
+- **H20 Cross-venue arbitrage.** Moments exist where Kalshi YES ask + Polymarket US NO ask
+  (or the reverse) plus both taker fees is below $1. Reported, not tuned: how often (share of
+  matched series with at least one such minute; minutes per series), size (cents per $1
+  pair), duration (consecutive minutes), and when (hours before start), using Kalshi
+  1-minute candles for KXLOLGAME and Polymarket US 1-minute asks. A pair counts only if both
+  quotes changed in the previous 6 h (no static books) and the Polymarket US spread ≤ 15c.
+  Plus a written comparison of the two venues' settlement rules (forfeits, rescheduling,
+  remakes, walkovers, roster disqualification) and how often the same series settled
+  differently in 2026.
+- **H21 Polymarket US props.** Research only: list every LoL market type Polymarket US
+  offers. If any prop or games-total market has history, rerun the matching backtests
+  (kills model first) with real asks and the real fee.
+- **H22 Stand-in rows without early-game diffs.** Leaguepedia stand-in rows have no
+  gold/XP/CS differences at 10/15 minutes. In the current code these are NaN and the
+  exponentially weighted form ignores NaN, so stand-in games leave those features at their
+  last OE value while win rate, KDA etc. update. Hypothesis: this mixes fresh and stale
+  stats in a way the model never saw in training, and a variant that makes training match
+  — (a) a model trained with the early-diff features of the most recent k games randomly
+  masked (k drawn like the stand-in gap), or (b) for series with stand-in games, recompute
+  every team/player form stat from the same games (i.e. drop stand-in games from the
+  early-diff stats only, which is what happens now) versus (c) dropping the early-diff
+  features entirely for those series by using a model trained without them — recovers more
+  of the staleness cost than the current bridge. Scored on the paired Aug–Sep 2026 bridge
+  validation (fresh vs stale vs bridge vs bridge-variant), overall and for minor leagues.
+  Note the gate for this one is the validation set itself (the bridge only affects
+  predictions when OE is stale), reported with standard errors; it changes no model used
+  on fresh data.
+- **H23 Regular-season Bo5.** The model is worse than the market on regular-season Bo5
+  (0.607 vs 0.566). Diagnose first (which leagues; whether the series calibration's Bo5 fit
+  comes mostly from playoffs; series-shape kappa by stage; game-level vs series-level
+  error). Candidate fix written now: fit the Bo5 series calibration and the series-shape
+  kappa separately for regular season and playoffs. Gate as usual on 2024-25 (Bo5 slice and
+  all series), then report 2026 vs the market. **Until fixed, regular-season Bo5 is
+  excluded from live picks.**
+- **Fee check.** Polymarket US docs (docs.polymarket.us/fees, read 2026-12-21): "A flat
+  taker fee coefficient of 0.0695 applies to all API taker trades, with no minimum volume
+  requirement." App/web θ by 30-day taker volume: 0.11 (< $10k), 0.10, 0.09, 0.0695
+  (≥ $250k). New accounts pay 0.0695 for their first 7 days. A 70% API taker rebate runs
+  only to 2026-12-31 (ignored). Makers pay nothing on straights. Fees rounded to the cent
+  (banker's rounding) per fill. So API takers pay θ 0.0695, not 0.11; backtests are rerun
+  with both.
