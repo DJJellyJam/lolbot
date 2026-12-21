@@ -82,7 +82,8 @@ def _last_game_before_series() -> pd.Series:
     return m.groupby("series_id")["date"].max()
 
 
-def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: float) -> pd.DataFrame:
+def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: float,
+               polyus_theta: float | None = None) -> pd.DataFrame:
     mt = pd.read_parquet(MK / "matched.parquet")
     mt = mt[mt["series_id"].notna() & ~mt["ambiguous"].fillna(True).astype(bool)]
     mt = mt.merge(model, on="series_id", how="inner")
@@ -133,8 +134,8 @@ def build_rows(model: pd.DataFrame, start: str, lead_h: float, max_stale_h: floa
         up["ask"], up["bid"] = up["yes_ask"], 1 - up["no_ask"]
         up["p_mkt"] = (up["ask"] + up["bid"]) / 2
         up["spread"] = up["ask"] - up["bid"]
-        up["buy_cost"] = up["yes_ask"] + taker_fee(up["yes_ask"])
-        up["buy_cost_no"] = up["no_ask"] + taker_fee(up["no_ask"])
+        up["buy_cost"] = up["yes_ask"] + taker_fee(up["yes_ask"], polyus_theta)
+        up["buy_cost_no"] = up["no_ask"] + taker_fee(up["no_ask"], polyus_theta)
         out.append(up)
     if not out:
         return pd.DataFrame()
@@ -410,6 +411,8 @@ def main(argv=None) -> int:
     ap.add_argument("--max-stale", type=float, default=6.0, help="max age of the price, hours")
     ap.add_argument("--poly-spread", type=float, default=0.01)
     ap.add_argument("--poly-fee", type=float, default=0.0)
+    ap.add_argument("--polyus-theta", type=float, default=None,
+                    help="Polymarket US taker fee coefficient (default 0.11 app; 0.0695 API)")
     ap.add_argument("--summary", action="store_true", help="skip the in-sample threshold table")
     ap.add_argument("--maps", action="store_true",
                     help="backtest Kalshi per-map markets against the game-level model instead")
@@ -418,7 +421,7 @@ def main(argv=None) -> int:
     if a.maps:
         rows = build_map_rows(a.model, a.start, a.lead, a.max_stale)
     else:
-        rows = build_rows(load_model(a.model), a.start, a.lead, a.max_stale)
+        rows = build_rows(load_model(a.model), a.start, a.lead, a.max_stale, a.polyus_theta)
     if rows.empty:
         print("No priced, matched markets yet (run lolbot.market_history and lolbot.matching).")
         return 1

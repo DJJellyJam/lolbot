@@ -358,6 +358,36 @@ def _processed(raw: pd.DataFrame):
     return tg, pg, games
 
 
+# Model inputs that stand-in rows cannot fill: Leaguepedia has no gold/XP/CS differences at
+# 10/15/20 minutes, no first-objective flags and no control-ward counts. In stand-in rows
+# they are NaN; the exponentially weighted form ignores NaN, so these features keep their
+# value from the team's/player's last OE game while everything else updates (H22).
+NO_LP = ("diff_gd10", "diff_gd15", "diff_xpd15", "diff_csd15", "diff_gd20", "diff_fb", "diff_fd",
+         "diff_fh", "diff_ft", "diff_fbaron", "diff_wcpm", "diff_p_gd15", "diff_p_xpd15", "diff_p_csd15")
+
+
+def _variant_models(asof: pd.Timestamp, gf: pd.DataFrame, mask_rate: float = 0.25, seed: int = 0):
+    """H22 alternatives to the live model: (nodiff) trained without NO_LP; (mask) trained
+    with NO_LP set to NaN on a random `mask_rate` of games, so NaN is a state it has seen."""
+    import lightgbm as lgb
+    from lolbot.gbm import _params, feature_frame
+    from lolbot.live import LIVE_EXTRAS, LIVE_NAME, TRAIN_START
+    n_trees = lgb.Booster(model_file=str(PROC / f"{LIVE_NAME}_model.txt")).num_trees()
+    d = gf[(gf["date"] >= pd.Timestamp(TRAIN_START, tz="UTC")) & (gf["date"] < asof)]
+    for nm in LIVE_EXTRAS:
+        ex = pd.read_parquet(PROC / f"extra_features_{nm}.parquet")
+        d = d.drop(columns=[c for c in ex.columns if c != "gameid" and c in d.columns]).merge(ex, on="gameid", how="left")
+    X, _ = feature_frame(d)
+    y = d["blue_win"].astype(int)
+    Xn = X.drop(columns=[c for c in NO_LP if c in X.columns])
+    nodiff = lgb.train(_params(Xn), lgb.Dataset(Xn, y), num_boost_round=n_trees)
+    Xm = X.copy()
+    hit = np.random.default_rng(seed).random(len(Xm)) < mask_rate
+    Xm.loc[hit, [c for c in NO_LP if c in Xm.columns]] = np.nan
+    mask = lgb.train(_params(Xm), lgb.Dataset(Xm, y), num_boost_round=n_trees)
+    return nodiff, mask
+
+
 def validate(start: str, days: int, lag: int) -> pd.DataFrame:
     """Paired test on series played in [start, start + days): predictions with fresh OE,
     with OE `lag` days stale, and with stale OE + Leaguepedia bridge rows for the missing
@@ -376,6 +406,7 @@ def validate(start: str, days: int, lag: int) -> pd.DataFrame:
               until=d0 + pd.Timedelta(days=days), write=False, exclude_oe=False)
     btg, bpg, bgames = _processed(br)
     model = final_model(d0, gf)
+    m_nodiff, m_mask = _variant_models(d0, gf)
     platt, shape = calibrators()
     out = []
     for i in range(days):
@@ -392,12 +423,25 @@ def validate(start: str, days: int, lag: int) -> pd.DataFrame:
                        pd.concat([tg[tg["date"] < cut], btg[(btg["date"] >= cut) & (btg["date"] < day)]], ignore_index=True),
                        pd.concat([pg[pg["date"] < cut], bpg[(bpg["date"] >= cut) & (bpg["date"] < day)]], ignore_index=True)),
         }
+        win = bgames[(bgames["date"] >= cut) & (bgames["date"] < day)]
+        touched = set(win["blue_key"].dropna()) | set(win["red_key"].dropna())
+        hit = (mu["team_a"].isin(touched) | mu["team_b"].isin(touched)).to_numpy()
         for name, (g_, t_, p_) in variants.items():
             g_ = g_.sort_values(["date", "gameid"], kind="stable").reset_index(drop=True)
             feats = features_for(mu, day, g_, t_, p_, states=player_states(p_))
-            pr = predict(feats, model, platt, shape)
-            out.append(tgt[["series_id", "start", "league", "best_of", "a_win"]].assign(
-                variant=name, p_series=pr["p_series_a"].to_numpy(), day=day))
+            preds = {name: predict(feats, model, platt, shape)["p_series_a"].to_numpy()}
+            if name == "bridge":
+                # H22: for series with a stand-in game, (nodiff) a model without the features
+                # stand-in rows lack, (mask) the masked-trained model with those features NaN.
+                pn = predict(feats, m_nodiff, platt, shape)["p_series_a"].to_numpy()
+                fm = feats.copy()
+                fm.loc[hit, [c for c in NO_LP if c in fm.columns]] = np.nan
+                pm_ = predict(fm, m_mask, platt, shape)["p_series_a"].to_numpy()
+                preds["bridge_nodiff"] = np.where(hit, pn, preds[name])
+                preds["bridge_mask"] = np.where(hit, pm_, preds[name])
+            for vn, pv in preds.items():
+                out.append(tgt[["series_id", "start", "league", "best_of", "a_win"]].assign(
+                    variant=vn, p_series=pv, day=day, touched=hit))
         nb = bgames[(bgames["date"] >= cut) & (bgames["date"] < day)]["gameid"].nunique()
         no = games[(games["date"] >= cut) & (games["date"] < day)]["gameid"].nunique()
         print(f"{day:%Y-%m-%d}: {len(tgt)} series; missing days have {no} OE games, bridge supplies {nb}", flush=True)
@@ -408,12 +452,18 @@ def validate(start: str, days: int, lag: int) -> pd.DataFrame:
     piv = res.pivot_table(index="series_id", columns="variant", values="p_series")
     y = res.drop_duplicates("series_id").set_index("series_id")["a_win"].loc[piv.index]
     print(f"\n{len(piv)} series, lag {lag} days")
-    for v in ("fresh", "stale", "bridge"):
+    for v in ("fresh", "stale", "bridge", "bridge_nodiff", "bridge_mask"):
         d = ll(y, piv[v]) - ll(y, piv["fresh"])
         print(f"  {v:6s} {scores(y, piv[v])}  vs fresh {d.mean():+.4f} (se {d.std() / np.sqrt(len(d)):.4f})")
-    d = ll(y, piv["bridge"]) - ll(y, piv["stale"])
-    print(f"  bridge vs stale {d.mean():+.4f} (se {d.std() / np.sqrt(len(d)):.4f}); share of the staleness "
-          f"cost recovered {(ll(y, piv['stale']) - ll(y, piv['bridge'])).mean() / max(1e-9, (ll(y, piv['stale']) - ll(y, piv['fresh'])).mean()):.0%}")
+    from lolbot.evaluate import MAJOR_LEAGUES
+    lg = res.drop_duplicates("series_id").set_index("series_id")["league"].loc[piv.index]
+    for scope, m in (("all", np.ones(len(piv), bool)), ("major", lg.isin(MAJOR_LEAGUES).to_numpy()),
+                     ("minor", ~lg.isin(MAJOR_LEAGUES).to_numpy())):
+        cost = (ll(y[m], piv["stale"][m]) - ll(y[m], piv["fresh"][m])).mean()
+        for v in ("bridge", "bridge_nodiff", "bridge_mask"):
+            d = ll(y[m], piv[v][m]) - ll(y[m], piv["stale"][m])
+            print(f"  {scope:5s} n {m.sum():4d} {v:13s} vs stale {d.mean():+.4f} (se {d.std() / np.sqrt(m.sum()):.4f}); "
+                  f"share of the staleness cost ({cost:+.4f}) recovered {(-d.mean() / cost) if cost > 0 else float('nan'):.0%}")
     return res
 
 

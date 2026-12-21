@@ -41,14 +41,15 @@ MK = ROOT / "data" / "markets"
 CACHE = MK / "cache" / "polyus"
 BASE = "https://gateway.polymarket.us"
 LOL_SERIES_ID = 33
-TAKER_THETA = 0.11
+TAKER_THETA = 0.11     # app/web users below $10k 30-day taker volume (docs.polymarket.us/fees)
+API_TAKER_THETA = 0.0695  # "flat ... for all API taker trades, with no minimum volume" (checked 2026-12-21)
 # Price windows relative to the listed game start (hours): two <= 24 h requests.
 WINDOWS = ((-48, -24), (-24, 2))
 PAUSE = 0.12  # seconds between requests (public limit is about 20 req/s per IP)
 
 
-def taker_fee(p):
-    return TAKER_THETA * p * (1 - p)
+def taker_fee(p, theta: float | None = None):
+    return (TAKER_THETA if theta is None else theta) * p * (1 - p)
 
 
 def _ts(s: str | None) -> int | None:

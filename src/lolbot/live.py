@@ -87,6 +87,30 @@ def playoff_flags(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list[bool]:
     return out
 
 
+def schedule_best_of(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list:
+    """Per market row: BestOf from the Leaguepedia schedule row for the same team pair within
+    12 h, else None. Kalshi and Polymarket US titles do not state the best-of."""
+    sched = {}
+    rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
+    if rf.exists():
+        rs = pd.read_parquet(rf)
+        rs = rs[(rs["start"] > now - pd.Timedelta(days=1)) & rs["BestOf"].notna()]
+        for r in rs.itertuples(index=False):
+            a, b = map_team(r.Team1, idx)[0], map_team(r.Team2, idx)[0]
+            try:
+                bo = int(r.BestOf)
+            except (TypeError, ValueError):
+                continue
+            if a and b and bo in (1, 2, 3, 5):
+                sched.setdefault(frozenset((a, b)), []).append((r.start, bo))
+    out = []
+    for r in mk.itertuples(index=False):
+        cand = [(abs((s - r.start).total_seconds()), v) for s, v in sched.get(frozenset((r.team_key, r.opp_key)), [])
+                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= 12 * 3600]
+        out.append(min(cand)[1] if cand else None)
+    return out
+
+
 def _last_lineup(games: pd.DataFrame, team_key: str, before: pd.Timestamp) -> list:
     g = games[(games["date"] < before) & ((games["blue_key"] == team_key) | (games["red_key"] == team_key))]
     if g.empty:
@@ -240,6 +264,7 @@ def calibrators(source: str = CALIB_SOURCE) -> tuple[dict, dict]:
 def predict(feats: pd.DataFrame, model: lgb.Booster, platt: dict, shape: dict) -> pd.DataFrame:
     X, diff = feature_frame(feats)
     X = X[model.feature_name()]
+    diff = [c for c in diff if c in X.columns]
     _, pn = _predict(model, X, diff, model.num_trees())
     out = feats[["series_id", "team_a", "team_b", "start", "best_of", "league", "lineup_a", "lineup_b"]].copy()
     out["p_game_a"] = pn
@@ -575,8 +600,13 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
         return mk
     # Best-of: Polymarket titles say; Kalshi falls back to the same pairing on Polymarket, else 3.
     bo = {frozenset((a, b)): v for a, b, v in zip(mk["team_key"], mk["opp_key"], mk["best_of"]) if pd.notna(v)}
-    mk["best_of"] = [bo.get(frozenset((a, b)), 3) for a, b in zip(mk["team_key"], mk["opp_key"])]
+    lp_bo = schedule_best_of(mk, idx, now)
+    mk["best_of"] = [bo.get(frozenset((a, b)), v if v else 3) for a, b, v in zip(mk["team_key"], mk["opp_key"], lp_bo)]
     mk["playoffs"] = playoff_flags(mk, idx, now)
+    # Regular-season Bo5 guard (H23, 2026-12-21): the model is much worse than the market there
+    # (Kalshi 6h 2026: 0.607 vs 0.566, 247 series) and a stage-specific calibration failed the
+    # gate. Logged but never picked until a fix passes.
+    mk["reg_bo5"] = (mk["best_of"] == 5) & ~mk["playoffs"].astype(bool)
     mu = (mk.assign(pair=[tuple(sorted((a, b))) for a, b in zip(mk["team_key"], mk["opp_key"])])
             .sort_values("start").drop_duplicates("pair"))
     mu = pd.DataFrame({"team_a": [p[0] for p in mu["pair"]], "team_b": [p[1] for p in mu["pair"]],
@@ -635,7 +665,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             edge = p - cost
             ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
             pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98
-                        and (include_openers or not r.opener) and not r.stale_team)
+                        and (include_openers or not r.opener) and not r.stale_team and not r.reg_bo5)
             frac = min(0.05, max(0.0, 0.25 * edge / (1 - cost))) if pick else 0.0
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
@@ -643,7 +673,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                         "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
                         "cost": round(float(cost), 4), "edge": round(float(edge), 4), "pick": pick,
                         "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
-                        "opener": bool(r.opener),
+                        "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5),
                         "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
     res = pd.DataFrame(out)
     if res.empty:

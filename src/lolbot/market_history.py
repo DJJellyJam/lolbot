@@ -221,9 +221,41 @@ def kalshi_minute_backfill(series: str = "KXLOLMAP", before_min: int = 60, after
             print(f"  {i}/{len(todo)}", flush=True)
 
 
-def kalshi_minute_build() -> None:
+def kalshi_game_minute_backfill(before_h: float = 48, after_h: float = 2) -> None:
+    """1-minute candles for KXLOLGAME (series winner) markets whose series also has a
+    matched Polymarket US market, from `before_h` hours before the OE start to `after_h`
+    after it (the same span as the Polymarket US history). For cross-venue tests (H19/H20).
+    Cached under cache/kalshi_game_minute/."""
+    series = "KXLOLGAME"
+    (CACHE / "kalshi_game_minute").mkdir(parents=True, exist_ok=True)
+    src = {m["ticker"]: m.get("_source") for m in
+           json.loads((CACHE / f"kalshi_markets_{series}.json").read_text(encoding="utf-8"))}
+    mt = pd.read_parquet(OUT / "matched.parquet")
+    mt = mt[mt["series_id"].notna() & ~mt["ambiguous"].fillna(True).astype(bool)]
+    both = set(mt.loc[mt["venue"] == "polyus", "series_id"])
+    k = mt[(mt["venue"] == "kalshi") & mt["series_id"].isin(both)]
+    todo = [r for r in k.itertuples(index=False) if not _cache_path("kalshi_game_minute", r.market).exists()]
+    print(f"kalshi game minute: {len(k)} markets on series Polymarket US also listed, {len(todo)} to fetch", flush=True)
+    for i, r in enumerate(todo, 1):
+        t0 = pd.Timestamp(r.oe_start)
+        params = {"start_ts": int((t0 - pd.Timedelta(hours=before_h)).timestamp()),
+                  "end_ts": int((t0 + pd.Timedelta(hours=after_h)).timestamp()), "period_interval": 1}
+        try:
+            if src.get(r.market) == "historical":
+                d = get(f"{KALSHI}/historical/markets/{r.market}/candlesticks", params)
+            else:
+                d = get(f"{KALSHI}/series/{series}/markets/{r.market}/candlesticks", params)
+        except RuntimeError as e:
+            print(f"  {r.market}: {e}", file=sys.stderr)
+            continue
+        _cache_path("kalshi_game_minute", r.market).write_text(json.dumps(d or {}), encoding="utf-8")
+        if i % 250 == 0:
+            print(f"  {i}/{len(todo)}", flush=True)
+
+
+def kalshi_minute_build(kind: str = "kalshi_minute", out: str = "kalshi_map_minute.parquet") -> None:
     rows = []
-    for f in (CACHE / "kalshi_minute").glob("*.json"):
+    for f in (CACHE / kind).glob("*.json"):
         d = _read_cache(f) or {}
         tk = f.stem
         for c in d.get("candlesticks", []):
@@ -238,7 +270,7 @@ def kalshi_minute_build() -> None:
         for col in ("bid", "ask", "last"):
             big = cd[col] > 1.0
             cd.loc[big, col] = cd.loc[big, col] / 100.0
-    cd.to_parquet(OUT / "kalshi_map_minute.parquet", index=False)
+    cd.to_parquet(OUT / out, index=False)
     print(f"kalshi minute: {len(cd):,} 1-min candles for {cd['ticker'].nunique() if len(cd) else 0} markets")
 
 
@@ -402,14 +434,17 @@ def _poly_build(f: Path, name: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["kalshi", "polymarket", "build", "kalshi-minute"])
+    ap.add_argument("what", choices=["kalshi", "polymarket", "build", "kalshi-minute", "kalshi-game-minute"])
     ap.add_argument("--series", default="KXLOLGAME")
     ap.add_argument("--limit", type=int, default=None, help="max markets to fetch this run")
     ap.add_argument("--types", default=None,
                     help="Polymarket sportsMarketTypes to fetch instead of match winners, comma "
                          "separated, e.g. child_moneyline,map_handicap,totals,kill_over_under_game")
     a = ap.parse_args(argv)
-    if a.what == "kalshi-minute":
+    if a.what == "kalshi-game-minute":
+        kalshi_game_minute_backfill()
+        kalshi_minute_build("kalshi_game_minute", "kalshi_game_minute.parquet")
+    elif a.what == "kalshi-minute":
         kalshi_minute_backfill()
         kalshi_minute_build()
     elif a.what == "kalshi":

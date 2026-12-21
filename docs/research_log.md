@@ -865,3 +865,109 @@ are tested once on the stated window; no thresholds are tuned on it (fixed in ad
   only to 2026-12-31 (ignored). Makers pay nothing on straights. Fees rounded to the cent
   (banker's rounding) per fill. So API takers pay θ 0.0695, not 0.11; backtests are rerun
   with both.
+
+### Fee check result: Polymarket US API vs app (docs.polymarket.us/fees, 2026-12-21)
+- API takers pay θ 0.0695 flat; app users pay 0.11 below $10k 30-day volume. Every LoL
+  market's own `feeCoefficient` field says 0.11, which is the app rate. Fees are rounded to
+  the cent per fill.
+- The rolling backtest at the API fee (`backtest --model trprroster --polyus-theta 0.0695`).
+  Kalshi is unchanged. Polymarket US by lead:
+  - 0 h: 298 bets +9.8% [+2.4, +16.5]. At the app fee: 235 bets +11.7%.
+  - 6 h: 264 bets +12.3% [+4.7, +20.0]. App fee: 213 bets +12.6%.
+  - 12 h: 162 bets +20.9% [+10.8, +30.8]. App fee: 213 bets +9.7%.
+  - 24 h: 135 bets +13.4% [+1.5, +25.4]. App fee: 143 bets +9.9%.
+  - The lower fee mostly adds bets; return per bet barely moves at 0 h and 6 h. The 12 h
+    figure jumps because the rolling rule picked different thresholds; it is not a fee
+    effect to rely on.
+- Live paper picks keep the app fee (0.11) as the conservative default. `polyus.taker_fee`
+  now takes θ, and `API_TAKER_THETA` = 0.0695.
+
+### H21 Polymarket US props: none exist
+- Every LoL market on the gateway (1,845 events, Apr–Nov 2026) and the one event open
+  now: `esports_match_winner` (moneyline) 1,529, `moneyline` 278, `drawable_outcome` (Bo2,
+  3-way) 66, `futures` 98.
+- There are no totals, handicaps, kills, first blood or per-game markets. CS2 and Dota 2
+  list moneylines only too.
+- So no prop or games-total backtest is possible on Polymarket US. Those markets exist
+  only on international Polymarket (no order book) and Kalshi (games totals).
+
+### H19 best execution (Kalshi vs Polymarket US, 6 h, frozen rule minor/≥6c, Jul–Oct 2026)
+`scripts/research/best_exec.py`. The blend is refitted monthly per venue on earlier months.
+API fee θ 0.0695. There are 1,196 series with quotes on both venues.
+
+| Rule (series on both venues) | Bets | ROI [90% CI] | Units |
+|---|---|---|---|
+| Kalshi only | 63 | +8.1% [−11.5, +27.5] | +2.5 |
+| Polymarket US only | 103 | +30.3% [+13.5, +47.6] | +13.7 |
+| Polymarket US only, quote moved in last 6 h | 76 | +36.7% [+16.2, +56.4] | +12.6 |
+| **Best execution (registered: largest edge, own blends)** | 109 | **+25.4% [+9.9, +41.7]** | +12.6 |
+| Kalshi signal, cheaper venue | 127 | +19.6% [+6.7, +33.7] | +12.3 |
+
+- Best execution picks Polymarket US for 80% of bets. By month: Jul 23 bets +19.7%, Aug 50
+  +25.0%, Sep 30 +37.0%, Oct 6 +3.2%.
+- At the app fee (θ 0.11): best execution 92 bets +23.6%; Polymarket US only 81 bets +28.3%.
+- With the Kalshi signal, the cheaper venue saves 1.6c per bet on average.
+- **Reading.** Taking the better price clearly beats Kalshi alone (+25% vs +8%), so H19
+  holds against Kalshi. It does not beat Polymarket US alone: when Kalshi's blend showed
+  the larger edge, those bets did worse. With one quarter of data and the depth unknown,
+  the practical rule is to check both venues and buy on the cheaper one. Nothing is adopted
+  until the depth logs arrive.
+
+### H23 regular-season Bo5
+`scripts/research/bo5_diag.py` and `bo5_fix.py`.
+- **Counts.** Regular-season Bo5: 180 (2024), 321 (2025), 325 (2026). Playoff Bo5: 450,
+  456, 436. The Bo5 calibration was fitted on 2024-25 Bo5, 64% of them playoffs.
+- **Raw calibration slope** (side-neutral, 2024-25): regular Bo5 0.52, playoff Bo5 0.77,
+  regular Bo3 0.86. After the shared Bo5 Platt, regular Bo5 is still overconfident (slope
+  0.80, ECE 0.061 vs 0.036 for playoffs). In 2026 the slope is 0.93.
+- **What "regular-season Bo5" is.** Much of it is international events, where OE's
+  playoffs flag is false: MSI, Worlds, EWC, First Stand, EMEA Masters, KeSPA Cup, Asia
+  events. In 2026 that is 104 of 325 series.
+- **Vs Kalshi at 6 h, 2026:**
+  - regular Bo5: market 0.5663, model 0.6066 (247 series);
+  - playoff Bo5: 0.5809 vs 0.5788 (312, model as good);
+  - international regular Bo5: 0.5525 vs 0.6107 (101);
+  - domestic regular Bo5: 0.5758 vs 0.6037 (146).
+- **Worst leagues:** LCS 0.517 vs 0.703 (15), EWC 0.502 vs 0.823 (7), LPLOL 0.410 vs 0.573
+  (10), EM 0.442 vs 0.502 (28), KeSPA Cup (3). The model is less confident than the market
+  there (mean |p − 0.5| 0.165 vs 0.22) and still less accurate. The market knows more, not
+  just better calibrated.
+- **Registered fix (separate regular vs playoff Bo5 Platt), cross-fitted on 2024↔2025:**
+  - regular Bo5 log loss +0.0172 (se 0.0060), worse;
+  - Bo5 overall +0.0047, worse;
+  - all series +0.0006, worse.
+  - In 2026, regular Bo5 0.6143 → 0.6153, with ECE 0.078 → 0.071.
+  - **Fails the gate. Dropped.** Regular-season Bo5 is too few and too unstable from year
+    to year for its own calibration. The weakness is in information (international
+    strength, rosters), not calibration.
+- **Live change (registered in advance).** `live picks` now never picks a regular-season
+  Bo5. These rows are logged with `reg_bo5: true`. Kalshi and Polymarket US titles don't
+  give the best-of, so `picks` now takes BestOf from the Leaguepedia schedule (same pair
+  within 12 h), before the old default of 3.
+
+### H20 settlement rules (both venues' public market text, 2026)
+- **Kalshi KXLOLGAME** (`rules_secondary`):
+  - postponed and not started within 48 h of the original time: fair market price;
+  - cancelled before play: fair market price;
+  - forfeit before any play: fair market price;
+  - forfeit after play begins: the official result from the organizer.
+- **Polymarket US** (market `description`, contract terms AEC.pdf; Bo2 3-way markets ATC.pdf):
+  - no result, abandonment or cancellation with no official winner: last fair market price;
+  - tie or draw (Bo2): $0.50;
+  - forfeit, disqualification or concession before the match: last fair market price;
+  - after it begins: the official result;
+  - insufficient play: last fair price;
+  - delayed or postponed beyond 2 days (some older markets say two weeks): last fair price.
+- **Risks for a two-venue position:**
+  1. Each venue sets its own "fair market price", so a voided match settles at two
+     different prices. The pair is then not riskless.
+  2. Postponement windows differ (48 h vs 2 days or two weeks). A match played 3 days late
+     can be voided on Kalshi and settle on the result on Polymarket US.
+  3. Polymarket US settles a drawn Bo2 at $0.50. How Kalshi handles a Bo2 draw isn't
+     checked.
+- **Observed 2026** (1,582 series on both venues that settled):
+  - Kalshi fair-price (scalar) settlements: 1. Polymarket US non-0/1 settlements: 4 (0.50,
+    0.28).
+  - Of 1,578 binary on both, 1 disagreed: ROL The Bandits vs Myth Esports, 2026-07-28. OE
+    and Polymarket US say The Bandits won 2–1; Kalshi settled Myth Esports YES.
+  - So about 0.3% of series had a settlement mismatch between venues.
