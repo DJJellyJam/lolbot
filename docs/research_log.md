@@ -971,3 +971,45 @@ API fee θ 0.0695. There are 1,196 series with quotes on both venues.
   - Of 1,578 binary on both, 1 disagreed: ROL The Bandits vs Myth Esports, 2026-07-28. OE
     and Polymarket US say The Bandits won 2–1; Kalshi settled Myth Esports YES.
   - So about 0.3% of series had a settlement mismatch between venues.
+
+### H20 arbitrage scan (`scripts/research/arb_scan.py`; Kalshi KXLOLGAME 1-minute candles, new)
+- **Data:** 2.37M one-minute Kalshi candles for 3,163 markets, from 48 h before to 2 h after
+  the start of every series Polymarket US also listed. Quotes are carried forward at most
+  10 minutes. There are 4.78M minutes with both quotes across 1,577 series.
+- **Cost of the pair:** Kalshi YES ask on one team + Polymarket US ask on the other team.
+  Fees are for 100 contracts: Kalshi rounds up per order; Polymarket US at the API θ 0.0695.
+- **Registered filter** (both quotes changed in the previous 6 h):
+
+| Pair cost below | Minutes | Series (of 1,577) | Median minutes per series |
+|---|---|---|---|
+| $1.00 | 9,046 | 475 (30.1%) | 5 |
+| $0.99 | 4,948 | 334 (21.2%) | 3 |
+| $0.98 | 3,472 | 267 (16.9%) | 3 |
+| $0.95 | 2,426 | 157 (10.0%) | 5 |
+
+- **Episodes** (consecutive minutes below $1): 1,117.
+  - Duration: median 2 minutes, p90 17, max 340. 395 lasted at least 5 minutes, 60 at least 30.
+  - Best profit per episode: median 1.3c, p90 11.8c per $1 pair.
+  - Timing: median 13.6 h before the start (p10 0.3 h, p90 40.8 h).
+  - Most frequent: EM (50 series), KeSPA Cup, NLC, LPLOL, HM, LCK, LRN, WSCI.
+- **App fee (θ 0.11):** 364 series (23.1%) below $1, 237 (15.0%) below $0.98.
+- **Sensitivity (not registered; both quotes changed in the last hour):** 387 series (24.5%)
+  below $1, 130 (8.2%) below $0.95. Median episode 1 minute; 25 episodes of 30 minutes or more.
+- **Upper bound:** if one pair per series were filled at the best moment, the total is 32
+  dollars per contract pair over 7 months, before any depth limit. That is about $3,200 at
+  100 contracts.
+- **What the large gaps are.** Example: HM Onion Team vs NightBirds, 2026-08-11. In the three
+  hours before the 14:16 start, Kalshi moved Onion Team from 51c to 7c on volume. The
+  Polymarket US quote sat at 65c/36c, last changed earlier that day. The gap (28c) is one
+  venue not reacting to news. The resting Polymarket US order was probably small or would
+  have been pulled.
+- **Caveats:**
+  - Minute-close asks, not simultaneous.
+  - Depth unknown; the price logger records it from 2027-01-02.
+  - Settlement mismatch risk is about 0.3% of series (see the settlement rules above).
+  - Fair-price settlements can differ between venues.
+- **Reading.** Small crossings (≤ 2c, a minute or two) are common and are timing noise.
+  Larger ones (≥ 5c, in 8–10% of series) come from one venue lagging news and are rare.
+  Nothing here can be acted on until the depth snapshots show whether those quotes had
+  size. When they appear, they look more like a signal (the lagging venue is wrong) than
+  like arbitrage. That overlaps with H19.
