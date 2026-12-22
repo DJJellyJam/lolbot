@@ -1267,3 +1267,13 @@ with a Kalshi quote, 2 with Kalshi listed but no usable quote). The rule made 1 
 conclusion; the effect rests on the Jul–Oct diagnostic only.
 
 **Look count after part G: about 245 + 35 = about 280.**
+
+### Stand-in rerun with the fixed tournament table (part F item 2; `logs/bridge_validate_partF.log`)
+Same paired setup as H22 (Aug–Sep 2026, 1,016 series, OE 3 days stale, names from Jan–Jul).
+- Stand-in (current handling): log loss 0.5858 (was 0.5868), +0.0071 vs fresh (se 0.0038).
+  Recovered share of the staleness cost: **all 56% (was 50%), major 54%, minor 57% (was 47%).**
+- Variants: without the 14 inputs 55% (major 72%, minor 47%); masked-trained 45%. The current
+  handling stays best overall and for minor leagues.
+- The gain is from competitions the learned map missed (LCK CL, LIT, EBL, Rift Legends,
+  KeSPA Cup, WSCI...). Still skipped as not covered: shows, cups and lower divisions OE never
+  has (1,118 games).
