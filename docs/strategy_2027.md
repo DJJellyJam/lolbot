@@ -27,14 +27,19 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
   features computed live. No refits of the model's inputs during the season.
 - **Blend weights:** the values in `data/paper/strategy.json` (created 2026-12-21, fitted on
   Jan–Nov 2026). Not refitted monthly; frozen for the season.
-- **Timing (H27, part G; checked in part H):** markets are checked every 10 minutes from 24 h
-  to 30 minutes before the start (`--min-lead 0.5 --max-lead 24`); a series is picked the
+- **Timing (H27, part G; checked in part H):** markets are checked every 10 minutes from 48 h
+  to 30 minutes before the start (`--min-lead 0.5 --max-lead 48`; H35, adopted by the user
+  2026-12-22); a series is picked the
   first time the edge is 6¢ or more, then never again on that venue. Backtest Jul–Oct 2026,
   minor leagues, **conservative version** (live-code predictions from data a day old, entry
   2 minutes after the signal, ask + 1¢, quote carry-forward fixed): Kalshi **+18.8%
   [+6.2, +31.8] on 121 bets** (fixed 6 h, same mechanics: −2.7% on 47); Polymarket US +37.9%
   on 200, of which about half comes from mispriced opening books in a market's first 6 h
   (entries after that: **+27.7% on 127**). The research log has every check and the doubts.
+- **Early entries (H35):** the 48 h window returned +21.0% [+9.0, +32.7] on 135 Kalshi bets and
+  +38.1% on 237 Polymarket US bets in the same conservative test. The 24–48 h entries were weaker
+  (Kalshi +12.7% [−3.4, +27.7]; Polymarket US +27.5%), so they get **half the normal stake**. The
+  limit is the cap of the price history (48 h), not a tuned value.
 - **Stake (for reporting only):** eighth Kelly, capped at 2.5% of a notional 100-unit
   bankroll (halved from quarter Kelly / 5% on 2026-12-22 because H30 failed; section 6). ROI
   is reported per bet at 1 unit as well.
@@ -72,11 +77,11 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 
 ## 4. Running it
 
-- `python -m lolbot.live picks --min-lead 0.5 --max-lead 24` evaluates open markets starting
-  0.5–24 h from now and writes `data/paper/considered.jsonl` and `picks.jsonl`;
+- `python -m lolbot.live picks --min-lead 0.5 --max-lead 48` evaluates open markets starting
+  0.5–48 h from now and writes `data/paper/considered.jsonl` and `picks.jsonl`;
   `python -m lolbot.live settle` scores them.
 - **Run schedule:** Task Scheduler task `lolbot-paper-picks`, every 10 minutes from
-  2027-01-02, evaluates matches starting 0.5–24 h from now. Only the first pick per venue and
+  2027-01-02, evaluates matches starting 0.5–48 h from now (half stake beyond 24 h; `lead_h` is logged). Only the first pick per venue and
   series is logged. The Leaguepedia schedule and settlement refresh hourly. The twice-daily
   update no longer makes picks. Registered 2026-12-22 with the user's OK.
 - The price logger (from 2027-01-02) records prices and order-book depth on Kalshi,
@@ -100,14 +105,6 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 - **Before real money is even discussed** (not before the end-of-February review, H30 failed): at least 150 Kalshi paper bets, ROI CI above zero,
   CLV against the closing mid positive, and depth logs showing the bets could have been
   filled at the logged price.
-
-## 5a. Pending decision (for the user, before the 2027-01-15 freeze)
-
-- **H35, an earlier entry window (from 48 h instead of 24 h before the start), passed its
-  pre-registered test** (Kalshi +21.0% on 135 bets vs +18.8% on 122; Polymarket US +38.1% on
-  237 vs +37.9% on 200; units higher on both). The extra 24–48 h entries are weaker (Kalshi
-  +12.7%, Polymarket US +27.5%) and use an older prediction. Not applied: the window stays
-  0.5–24 h unless the user approves the change.
 
 ## 5b. Execution notes (no rule change)
 
@@ -144,4 +141,5 @@ below now applies.
   run window text corrected (0.5–24 h); expectation and look count updated; section 6 (H30
   failure plan) added.
 - 2026-12-22: H30 failed; section 6 applied: stakes halved in `live.py` (eighth Kelly, cap 2.5%), fixed 6 h comparison track, no real money before the February review.
+- 2026-12-22: **H35 adopted by the user**: entry window from 48 h instead of 24 h, half stake for entries 24–48 h before the start (`live.py`, `run_paper_picks.ps1`); section 5a (pending decision) removed.
 - 2026-12-22: part I: look count 345, early-2027 expectation (few bets before April), H35 pending decision (5a), execution notes (5b), `alt_route_cost` logged.

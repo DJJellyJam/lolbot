@@ -597,7 +597,7 @@ def simulated_markets(now: pd.Timestamp) -> pd.DataFrame:
     mt = pd.read_parquet(MK / "matched.parquet")
     mt = mt[(mt["venue"] == "kalshi") & mt["oe_start"].notna()].copy()
     mt["start"] = pd.to_datetime(mt["oe_start"], utc=True)
-    mt = mt[(mt["start"] > now) & (mt["start"] < now + pd.Timedelta(hours=24))]
+    mt = mt[(mt["start"] > now) & (mt["start"] < now + pd.Timedelta(hours=48))]
     c = pd.read_parquet(MK / "kalshi_candles.parquet").rename(columns={"ticker": "market"})
     c = c[c["market"].isin(set(mt["market"])) & (c["ts"] < now) & (c["ts"] >= now - pd.Timedelta(hours=6))]
     c = c[c["bid"].notna() & c["ask"].notna()].sort_values("ts").drop_duplicates("market", keep="last")
@@ -759,6 +759,10 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             # Eighth Kelly, cap 2.5% (halved 2026-12-22: H30, entry timing on Kalshi Jan-Jun, failed;
             # docs/strategy_2027.md section 6).
             frac = min(0.025, max(0.0, 0.125 * edge / (1 - cost))) if pick else 0.0
+            # H35 (adopted by the user 2026-12-22): entries 24-48 h before the start at half stake.
+            lead = (r.start - now).total_seconds() / 3600
+            if lead > 24:
+                frac *= 0.5
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
                         "event": r.event, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
@@ -767,6 +771,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                         "cost": round(float(cost), 4), "edge": round(float(edge), 4), "pick": pick,
                         "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
                         "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team), "unconfirmed": bool(r.unconfirmed),
+                        "lead_h": round(float((r.start - now).total_seconds() / 3600), 2),
                         "alt_route_cost": (round(float((1 - k_bid[(r.event, r.opponent)])
                                                        + kalshi_fee(np.array([1 - k_bid[(r.event, r.opponent)]]))[0]), 4)
                                            if r.venue == "kalshi" and (r.event, r.opponent) in k_bid

@@ -1703,3 +1703,49 @@ at 1 − its YES bid, plus fee) next to `cost`, so the paper log measures the ch
 
 **Part I trial and look count.** Model gate trials: 2 (H32, H33). 2026 market looks in part I:
 about 15 (I1 ~5, H35 ~3, H36 2, H37 2, H38 2, longshot re-checks 1). Total about 345.
+
+**H35 adopted (user decision, 2026-12-22):** entry window from 48 h, half stake for entries 24–48 h
+before the start. Checked by replaying four past days (12 picks: 3 beyond 24 h at exactly half
+stake, 9 at full stake; differences are cent rounding).
+
+## Part J (written 2026-12-22, before any of these results were computed)
+Same rules: no strategy change without the user; every 2026 look counted (about 345 before part J).
+Only listing counts were looked at before writing this. All three tests use the conservative
+mechanics of H27/H35: live-code predictions from data a day old, checks every 10 minutes from
+T − 48 h to T − 30 min (after both teams' last earlier game), quotes at most 10 minutes old, spread
+<= 15c, entry 2 minutes after the signal at ask + 1c, per-contract fee bound, blend weights fitted
+on earlier months only (>= 150 series), 2026-07-01 to 2026-10-31, minor leagues, one bet per
+series. Openers kept, as in H35; the result with the live opener and regular-season Bo5 guards is
+also shown.
+
+**H39 entry timing on games totals.** Kalshi KXLOLTOTALMAPS, both sides (Over = YES at the ask;
+Under = NO at 1 − YES bid). P(over) from the series-shape model at the live per-game probability
+(recovered from the live series probability by inverting its calibration). Blend: logits of mid and
+model, no intercept, fitted on 6 h rows of the totals markets of earlier months. First edge >= 6c
+over all of a series' lines and sides.
+- Reported by line (2.5, 3.5, 4.5) and side; those splits are descriptive.
+- Pass: >= 40 bets and ROI 90% CI lower bound > 0. A pass goes to the user; it isn't adopted here.
+
+**H40 Polymarket US Bo2 three-way markets.** Listing count: 22 series (66 markets), 2026-07-07 to
+2026-08-05, all from one Greek league (HLL). Win / draw / loss = E[p^2], 2E[p(1−p)], E[(1−p)^2] with the
+Bo3 shape parameters (fitted 2024–25). The draw rate is first checked on Oracle's Elixir Bo2 series
+of 2024–25. No blend can be fitted on 22 series, so each outcome uses the Polymarket US
+series-winner blend weights of that month, renormalised to sum to 1. YES and NO asks, 0.11 fee,
+first edge >= 6c over the six sides, one bet per series.
+- **Cannot pass:** 22 series is below the 40-bet minimum. Descriptive only.
+
+**H41 maker test.** Kalshi series winner (the only venue with trade prints). When a series' best
+taker edge is first in [3c, 6c) and no taker entry has happened, rest a bid on that side 2 minutes
+later at floor(blend − 6c) to the cent, or 1c below the ask if that is lower. No maker fee (Kalshi
+API, `quadratic`). It stays unchanged until T − 30 min, and is cancelled when the taker signal
+(edge >= 6c) fires on the series. Filled only when a later minute's trade LOW is strictly below the
+bid. One position per series: a fill blocks a later taker entry.
+- Second version (reported, not the verdict): the bid is re-priced every 10 minutes and pulled when
+  the edge leaves [3c, 6c).
+- Report: orders, fills, ROI and units of fills, mid move 60 minutes after the fill, CLV vs closing
+  mid, win rate of filled vs unfilled orders, and taker-only vs combined units (paired bootstrap
+  over series).
+- Pass: >= 40 fills, fill ROI CI lower bound > 0, and combined minus taker-only units CI > 0.
+
+**J2 evaluation plan and J6 coverage** are arithmetic on existing predictions and mapping results:
+no pass or fail. J2 needs per-series spreads of CLV and log loss from 2026, counted as looks.

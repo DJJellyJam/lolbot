@@ -88,7 +88,7 @@ All commands from the project root in PowerShell, with `$env:PYTHONPATH = "$PWD\
   - `lolbot-daily-update`: `scripts\update_daily.ps1` -> `python -m lolbot.daily`, 07:30 and
     19:30 local. Problems go to `logs\ERRORS.txt` and `data\status\last_run.json`.
   - `lolbot-paper-picks` (registered 2026-12-22): `scripts\run_paper_picks.ps1`, every 10 minutes
-    from 2027-01-02: Leaguepedia schedule (hourly), `live picks --min-lead 0.5 --max-lead 24` (first
+    from 2027-01-02: Leaguepedia schedule (hourly), `live picks --min-lead 0.5 --max-lead 48` (first
     edge per series, H27), `settle` (hourly)
     (paper only; rules in `docs/strategy_2027.md`, frozen from 2027-01-15). Log `logs\paper_picks.log`.
 - One-time sign-ins: `python -m lolbot.gdrive login`, and `%USERPROFILE%\.lolbot\leaguepedia.json`
