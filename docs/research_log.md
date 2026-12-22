@@ -1309,3 +1309,57 @@ Other items:
   start); 25% as a sensitivity. Dollars and percent. Polymarket US history has no volume.
 - Season openers: model vs market in each league's first 4 weeks of the year, 2024–26 (model
   only where no prices exist), and an hourly-candle entry-timing run on January–March 2026.
+
+### Part H results: entry timing checks (`scripts/research/entry_check.py`)
+Original H27 (from T − 24 h): Kalshi +26.1% (151 bets), Polymarket US +45.0% (260).
+
+| Check | Kalshi bets, ROI (share kept) | Polymarket US bets, ROI (share kept) | CLV vs close mid / close bid (K; PU) |
+|---|---|---|---|
+| 1. fixed Polymarket US timestamps (new base) | 151, +26.1% (100%) | 261, +46.1% (102%) | +4.0 / +1.6c; +10.5 / +9.8c |
+| 2. live-code predictions, data from the day before | 132, +22.5% [+9.5, +34.3] (86%) | 220, +41.9% [+30.7, +52.5] (93%) | +4.4 / +2.2c; +11.5 / +10.8c |
+| 3. schedule-only exclusion | 151, +26.0% (100%) | 253, +45.7% (102%) | +3.9 / +1.6c; +9.9 / +9.1c |
+| 4. latency: ask 2 min after the signal | 151, +25.4% (97%) | 259, +44.0% (98%) | +3.6 / +1.3c; +9.8 / +9.1c |
+| 5. slippage: ask + 1c | 151, +23.8% (91%) | 261, +43.0% (96%) | +3.0 / +0.6c; +9.5 / +8.8c |
+| 6. latency + slippage | 151, +23.1% (89%) | 258, +41.3% (92%) | +2.6 / +0.3c; +9.0 / +8.3c |
+| **2 + 6 (most conservative)** | **130, +19.8% [+7.1, +32.3] (76%)** | **217, +36.8% [+25.7, +47.7] (82%)** | **+3.1 / +0.8c; +9.9 / +9.1c** |
+
+- Price used: Kalshi = the candle's close (yes_bid / yes_ask standing at the end-of-minute
+  stamp). Polymarket US = the history point, now stamped at the end of its minute (fixed).
+- Schedule-only rule: only 4 entries differ from the actual-games rule (2 per venue, both won).
+  The exclusion was not helping the result.
+- Live-code predictions differ from the backtest's by 0.038 on average (p90 0.08); 1,674 series.
+- Not timing: no entry was after the venue's own scheduled start (Polymarket US game start is
+  within minutes of the OE start; Kalshi's market time is about 4 h after it, its close).
+
+**Gap between edge and returns (`entry_gap.py`).** The bets win about 10 points more often than
+even the closing price says (Kalshi 67.5% vs close mid 57.6%; Polymarket US 66.7% vs 56.2%).
+- Spread across edge sizes, prices, hours before the start, favourites and underdogs and most
+  leagues; not concentrated in one place. Largest: Polymarket US long shots under 30c (63 bets,
+  won 47.6% vs close 33.3%, ROI +148%), EM, LPLOL, EBL, CD. About zero or negative: WSCI,
+  KeSPA Cup, LCK CL (international events and the Korean academy league).
+- On all minor-league series (not just bets), the model's lean against the close is worth only
+  a few points either way. The excess is specific to the bets the entry rule takes.
+- **Major leagues, same rule (diagnostic):** Kalshi 41 bets −4.4% (won 48.8% vs close 51.9%),
+  Polymarket US 63 bets +13.9% (won 52.4% vs close 52.0%). No excess where markets are deep. A
+  leak in our pipeline would show in major leagues too, so the minor-league excess looks like
+  real mispricing in thin markets, not a data leak. Not proven; 2027 is the test.
+
+**Capacity in dollars (`entry_capacity.py`, most conservative version).** Kalshi dollar volume
+from entry to start: median $1,941, p25 $482, p10 $221. Stake = min(target, share of that):
+- $25 target, 10% cap: $3,064 staked, +$600 (+19.6%), about $150 / month.
+- $100 target, 10% cap: $9,984 staked, +$1,653 (+16.6%), about $410 / month; 60% of bets at the
+  full $100. 25% cap: +$2,158 (+18.4%), about $540 / month.
+- $500 target, 10% cap: +$753 (+2.4%); 25% cap: +$5,023 (+11.8%). The edge doesn't scale: the
+  big bets are the ones in thin markets, and they are capped.
+- Polymarket US history has no volume: 217 bets at a flat $25 would be +$3,112 over 4 months,
+  an upper bound until the depth logs.
+
+**Season openers (`openers.py`).** Opener = a league's first 28 days of the year.
+- Model log loss, minor leagues, openers vs the rest of Jan–Jun: 2024 0.584 vs 0.580, 2025
+  0.578 vs 0.598, 2026 0.521 vs 0.548. The model itself is not worse in openers.
+- 2026 openers vs Kalshi at 6 h: market 0.605, model 0.638 (488 series); minor: market 0.543,
+  model 0.617 (198). The gap to the market is larger than usual.
+- Entry timing on 2026 openers (hourly candles, blend fitted on Apr–Nov): minor 24 bets −4.6%
+  [−43.9, +38.2]; all leagues 35 bets +9.3%.
+- **The guard stays.** The new rule shows no edge in openers, and the market is far ahead of
+  the model there. Small sample; revisit after the 2027 openers.
