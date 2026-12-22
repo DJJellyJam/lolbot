@@ -1749,3 +1749,94 @@ bid. One position per series: a fill blocks a later taker entry.
 
 **J2 evaluation plan and J6 coverage** are arithmetic on existing predictions and mapping results:
 no pass or fail. J2 needs per-series spreads of CLV and log loss from 2026, counted as looks.
+
+### Part J results (2026-12-22)
+
+**H39 entry timing on games totals — fails.** (`scripts/research/totals_timing.py`) 598 minor series,
+461 with a usable quote, median spread 3c. 68 bets, +16.2% [−1.1, +33.2], +6.01 units; CLV vs closing
+mid **−1.1c**. With the live guards 56 bets, +13.9% [−5.3, +32.8].
+
+| Line, side | Bets | ROI | Units |
+|---|---|---|---|
+| 2.5 over | 5 | +72% | +0.84 |
+| 2.5 under | 43 | +10.9% [−7.1, +29.2] | +2.95 |
+| 3.5 over | 8 | −47% | −1.79 |
+| 3.5 under | 11 | +81% [+23, +142] | +3.59 |
+| 4.5 over | 0 | | |
+| 4.5 under | 1 | won | +0.42 |
+
+- By month: Jul −15% (21), Aug +32% (32), Sep +41% (13), Oct +8% (2). Entered 24–48 h before: +8.0% (31).
+- The lower bound just misses 0, and prices moved against the bets on average, so nothing supports the
+  positive ROI. Not adopted.
+
+**H40 Polymarket US Bo2 three-way — descriptive.** (`bo2_threeway.py`) 22 series listed, all HLL (Greece),
+2026-07-07 to 08-05; 21 linked to OE, 20 with quotes; one was voided at 0.33 / 0.33 / 0.34. Most had
+only a few dozen usable quote minutes in 48 h (median about 24). **2 bets** (both NO on a team, both
+won). Says nothing about an edge.
+- OE infers best-of from the score, so only 1–1 series are labelled Bo2. The draw-rate check planned on
+  "OE Bo2 series" was therefore invalid and was replaced by league splits really played as Bo2
+  (>= 10 draws, no third game; 229 series of 2024): draws 29.3% actual, 34.9% by the shape model, 39.4%
+  independent. The shape model overprices draws. HLL 2026 settled 4 draws in 21.
+
+**H41 maker test — fails.** (`maker_test.py`) 866 series; the taker side reproduces H35 (135 bets, +15.45).
+- Static bid: 244 orders, 91 filled (37%), +15.9% [+1.3, +32.2], +7.01 units; with live guards 70, +11.1%
+  [−4.7, +27.2]. Win rate minus blend p: filled +0.9 points, unfilled −1.1.
+- After the fill: the mid is 2.5c below our bid at the fill and 2.6c below 60 minutes later (it doesn't
+  come back); CLV vs closing mid +1.2c.
+- Combined vs taker only: +18.73 vs +15.45 units, difference +3.28 [−2.32, +9.08]. 28 fills replaced a
+  later taker entry. **The combination criterion fails.**
+- Re-priced every 10 minutes: 61 fills, +5.3% [−15.8, +25.9]; combined −0.63 units vs taker only.
+
+**J2 sample sizes** (`eval_power.py`; one-sided 5%, 80% power): in `docs/strategy_2027.md` section 5a.
+Spreads: Kalshi CLV sd 15c per bet, ROI sd 0.83; log loss difference per series sd 0.29 (market −
+model), 0.10 (market − blend). Horse-race model weight 0.363, SE 0.087 on 1,499 series.
+
+**J6 coverage** (`coverage.py`, `alias_check.py`; 379 of 5,493 markets skipped, 6.9%):
+
+| Reason | Markets | Series | Minor-league markets | H35 bets on them |
+|---|---|---|---|---|
+| Name ambiguous or unknown | 188 | 94 | 94 | 4 |
+| Pair not on the schedule within 48 h | 86 | 43 | 22 | 2 (both wrong maps) |
+| Team has no OE game in the last 180 days | 79 | 40 | 69 | 4 |
+| Schedule league is not a home league | 26 | 13 | 6 | 0 |
+
+- Leagues: CBLOL 100 (41% of its markets), LES 42 (30%), EM 40, LPLOL 32 (24%), LCK 30, EWC 24.
+- **Safe recovery: four names** (LOS → LØS, Vivo Keyd Stars → Keyd Stars, Los Heretics [and "(OLD)"] →
+  Team Heretics Academy, DRX → Kiwoom DRX). Re-running mapping and confirmation: 198 markets (99 series)
+  recovered, all right, no new wrong map, none lost; skips 6.9% → 3.3%. **Extra bets July–October: 1** (of
+  the 10 of 135 backtest bets on skipped series), because most recovered markets are CBLOL and other
+  major leagues or gave no edge. Not applied: a guard change goes to the user first.
+- **Not safe: a second venue as confirmation.** It confirms 66 of the 86 unscheduled markets, but 16 of
+  those are wrong maps.
+- Not recoverable: teams without recent OE games (the model has nothing to rate them on).
+
+**J7 Kalshi LoL market types** (public API, 2026-12-22; 34 LoL series exist). Open now: only futures
+(`KXLOL` 40 markets) and `KXLOLQUALIFIERS` (40).
+
+| Type | Series | 2026 history |
+|---|---|---|
+| Series winner / map winner / games total | KXLOLGAME, KXLOLMAP, KXLOLTOTALMAPS | all year (5,942 / 10,518 / 2,814 markets) |
+| Game spread | KXLOLSPREAD | 106 markets, 33 series, Oct 10 – Nov 15; $3.1M |
+| Exact score | KXLOLSCORE | 78, 13 series, Oct 15 – Nov 15; $1.4M |
+| Team kills, dragons, towers per map | KXLOLKILLS, KXLOLDRAGONKILLS, KXLOLTOWERS | 196 / 784 / 170, Oct 15 – Nov 15; $75–256k |
+| First blood / dragon / baron per map | KXLOLFBLOOD, KXLOLFDRAGON, KXLOLFBARON | 294 each, Oct 15 – Nov 15; $78–578k |
+| Worlds specials (MVP, champions, game length, pentakills, region) | KXLOLAWARD and others | one event each |
+| Defined, never listed | KXLOLFHERALD, KXLOLTOTAL | none |
+
+- Volumes are in contracts ($1 payout). Price history (candlesticks) exists for every type that settled
+  (checked on the most traded market of 11 series). **There are no player-stat markets** (no player kills,
+  assists or CS); kills are team totals.
+- Everything beyond winner, map and total ran only around Worlds, a major-league event: too little to
+  backtest a minor-league strategy.
+
+**J8 Kalshi fee rounding — confirmed by the docs, not the PDF.** The fee PDF is behind a browser check
+(HTTP 429 three times) and was not read. docs.kalshi.com fee_rounding, read in full: for a direct
+member (account opened on Kalshi itself) the fee is rounded up to $0.000001 and balances to $0.0001;
+only accounts through a broker round to the cent, once per order. So part I's "rounds up per order to
+the cent" was itself too high for a direct member. `kalshi_fee(p, contracts=None)` gives the exact fee.
+- Effect on the same bets: H35 Kalshi +21.0% → +22.0% (+15.45 → +16.03 units), H30 −3.4% → −2.6%, H39
+  +16.2% → +17.0% [−0.5, +34.1] (still fails). 0.4c per contract.
+- The default and the live rule keep the conservative bound: a lower fee makes more signals fire, which
+  is a strategy change.
+
+**Part J look count.** H39 3, H40 1, H41 3, J2 2, J6 2, J8 fee re-runs 3: 14. Total about 360.

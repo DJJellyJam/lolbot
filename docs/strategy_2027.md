@@ -92,27 +92,89 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 
 - **Expectation going in:** Kalshi about 0% per bet, possibly slightly negative (H30 failed:
   January–June showed no edge; July–October's conservative +18.8% may be specific to that
-  period). 2026 market results have been looked at about 345 times. Few bets are expected in
+  period). 2026 market results have been looked at about 360 times. Few bets are expected in
   January–March (Kalshi listed few minor-league matches early in 2026, the opener guard skips
-  each league's first 4 weeks), so the February review will have too few bets to judge; the
-  April review is the first real read. Polymarket US: unknown until the
+  each league's first 4 weeks), so bets alone can't be judged before the autumn; section 5a uses all
+  series for the earlier reads. Polymarket US: unknown until the
   depth logs show the size behind opening-book quotes; plan on the after-6-h figure at most.
 - **Reported monthly** (in the status report): bets, ROI with a 90% bootstrap CI, units,
   closing-line value against the closing mid and against the closing bid, by venue and by
   league; picks skipped by each guard; and the look count.
-- **Review dates:** end of February and end of April 2027 (April is the first with enough bets). A review can propose changes;
+- **Review dates:** end of February (logging check), then April 30, June 30, August 31 and October 31 with the
+  rules in section 5a. A review can propose changes;
   they are told to the user before they apply, and the frozen track keeps running.
-- **Before real money is even discussed** (not before the end-of-February review, H30 failed): at least 150 Kalshi paper bets, ROI CI above zero,
-  CLV against the closing mid positive, and depth logs showing the bets could have been
-  filled at the logged price.
+- **Before real money is even discussed** (not before the end-of-February review, H30 failed): every "scale up" condition in section 5a.
+  At 2026 volumes 150 Kalshi bets are not reached before about October.
+
+## 5a. Evaluation plan for a season with few bets (fixed 2026-12-22, before the season)
+
+Few bets are expected before April, so the early reads use **every minor-league series**, not only bets.
+All measures are per venue, minor leagues, from `considered.jsonl` (one row per match about 6 h before
+the start, bet or not), `picks.jsonl` and the price logger. Openers and guarded matches are included in
+the all-series measures and reported separately.
+
+**Measures, reported every month (month and season to date):**
+
+| # | Measure | Definition |
+|---|---|---|
+| M1 | CLV per pick | closing mid − cost, and closing bid − cost (cents). Close = last usable quote before the start, at most 60 min old |
+| M2 | Log loss | market mid vs model vs frozen blend on the same series, paired differences with 90% CI |
+| M3 | Calibration | slope of outcome on logit(p), no intercept, for the model and the blend; 1 = right |
+| M4 | Horse race | logistic regression of the outcome on logit(mid) and logit(model), no intercept; the model's weight with 90% CI (2026: 0.363, SE 0.087 on 1,499 Kalshi series) |
+| M5 | ROI | flat 1 unit per pick, 90% bootstrap CI |
+
+**How long each needs** (one-sided 5% test, 80% power, 2026 spreads and 2026 Kalshi volumes; weeks
+counted from January 1):
+
+| Question | Needs | Kalshi reaches it |
+|---|---|---|
+| M3 slope known to ±0.25 (SE 0.15) | 237 series | week 14 (early April) |
+| M4 model weight above 0, if it is still 0.36 | 534 series | week 21 (late May) |
+| M3 slope known to ±0.16 (SE 0.10) | 533 series | week 21 |
+| M2 blend beats the market by 0.008 | 912 series | week 31 (early August) |
+| M4 model weight above 0, if it has fallen to 0.2 | 1,759 series | not in one season |
+| M2 model vs market, 0.01 apart | 5,200 series | never; reported, no rule uses it |
+| M5 ROI, if truly +20% | 106 bets | week 36 (early September) |
+| M1 CLV vs mid, if truly +3c | 158 bets | week 43 (late October) |
+| M1 CLV vs mid +2c / M5 ROI +10% | 355 / 423 bets | not in 2027 |
+
+- Cumulative 2026 series: 55 by end of February, 162 March, 418 April, 568 May, 633 June, 1,440
+  September. Bets: about 30 by the end of June, then about 8 a week.
+- Polymarket US listed only from mid-April 2026 and has almost no priced minor series before July, so
+  its early-2027 volume is unknown. If CLV stays near 2026's +10.7c, 21 bets are enough; +3c needs 263.
+- A single month never settles anything before April (20–110 series; slope SE 0.2–0.5). Read season to date.
+
+**Decision rules.** Applied at the reviews: April 30, June 30, August 31, October 31. (End of February
+is a check that the logging works, not a verdict.) Per venue, season to date:
+
+- **Stop** (no more picks on that venue; logging goes on) if any of these holds:
+  1. M4: the model's weight is 0 or below with at least 500 series;
+  2. M2: the blend is worse than the market with the whole 90% CI on that side, at least 300 series;
+  3. M1: CLV vs closing mid has its 90% CI entirely below 0, at least 100 bets;
+  4. M5: the ROI 90% CI is entirely below 0, at least 50 bets;
+  5. a leak, wrong settlement or mapping error is found that touches more than 5% of picks (until fixed).
+- **Scale up** (paper stake back to quarter Kelly, cap 5%, and real money may be put to the user) only if
+  all hold: at least 150 bets; M1 vs mid at least +1c with the CI above 0; M5 CI above 0; M4 weight CI above
+  0; M3 blend slope between 0.8 and 1.2; and depth logs show at least 80% of picks fillable at the logged price
+  for the intended stake.
+- **Keep going** at the current stake otherwise. This is the expected outcome in April and June.
+
+**How often the rules err** (normal approximation, one look):
+- if the model's weight is still 0.36, stop rule 1 fires by mistake in 1% of cases at 500 series; if it is 0.2,
+  in 9%; if the model is worthless, it fires half the time at each review.
+- With zero true edge, the CLV and ROI bars for scaling up are each passed 5% of the time. With a true
+  +3c CLV the CLV bar passes 79% of the time at 150 bets; with a true +10% ROI the ROI bar passes only 43%.
+- Four reviews raise all of these somewhat. The thresholds are not changed during the season.
 
 ## 5b. Execution notes (no rule change)
 
 - Kalshi picks log `alt_route_cost` (NO on the opponent's market) next to the YES cost; the
   cheaper route saved 0.55¢ per bet in the backtest (H36).
-- Kalshi's fee is rounded up per order, not per contract (fee-rounding doc; the fee PDF is
-  still to read), about 0.4¢ per contract less than the backtest's per-contract bound at
-  10+ contracts (H37). The backtest keeps the conservative bound.
+- Kalshi's fee for an account opened on Kalshi itself is not rounded to the cent (fee-rounding doc:
+  $0.000001 on the fee, $0.0001 on the balance), about 0.4¢ per contract less than the bound used
+  here. The picks keep the conservative bound, since a lower fee would make more signals fire.
+- Resting bids for edges of 3–6¢ (H41) and entry timing on games totals (H39) failed their tests and
+  are not used.
 
 ## 6. If H30 fails (Kalshi January–June, pre-registered in the research log)
 
@@ -127,7 +189,7 @@ below now applies.
 - The entry-timing rule itself stays (it is frozen and still the best tested rule), and the
   fixed 6 h rule is scored alongside it as a comparison track, from the 5.5–6.5 h rows already
   written to `data/paper/considered.jsonl` on each hour's first run.
-- Any real-money discussion waits for the February review at the earliest.
+- Any real-money discussion waits for the "scale up" conditions of section 5a.
 
 ## Change log
 
@@ -141,5 +203,6 @@ below now applies.
   run window text corrected (0.5–24 h); expectation and look count updated; section 6 (H30
   failure plan) added.
 - 2026-12-22: H30 failed; section 6 applied: stakes halved in `live.py` (eighth Kelly, cap 2.5%), fixed 6 h comparison track, no real money before the February review.
+- 2026-12-22: part J: evaluation plan with fixed measures and scale-up / keep / stop rules (5a), fee note corrected (5b), look count 360.
 - 2026-12-22: **H35 adopted by the user**: entry window from 48 h instead of 24 h, half stake for entries 24–48 h before the start (`live.py`, `run_paper_picks.ps1`); section 5a (pending decision) removed.
 - 2026-12-22: part I: look count 345, early-2027 expectation (few bets before April), H35 pending decision (5a), execution notes (5b), `alt_route_cost` logged.
