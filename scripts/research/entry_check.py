@@ -26,6 +26,10 @@ ap.add_argument("--slip", type=float, default=0.0)
 ap.add_argument("--start-h", type=float, default=24)
 ap.add_argument("--major", action="store_true", help="major leagues instead of minor (diagnostic)")
 ap.add_argument("--from", dest="w0", default="2026-07-01")
+ap.add_argument("--baseline", choices=["underdog", "calib"], default=None,
+                help="H31 no-model rules: buy the underdog at the first usable quote, or the side the "
+                     "out-of-sample calibration curve calls >= edge underpriced")
+ap.add_argument("--old-quotes", action="store_true", help="pre-fix quote carry-forward (for comparison)")
 ap.add_argument("--to", dest="w1", default="2026-11-01")
 ap.add_argument("--no-openers", action="store_true", help="skip a league's first 28 days of the year (live guard)")
 a = ap.parse_args()
@@ -89,10 +93,49 @@ if a.sched:
         sched_last[sid] = max(cand) + pd.Timedelta(hours=3) if cand else pd.NaT
 
 kc = pd.read_parquet("data/markets/kalshi_game_minute.parquet").rename(columns={"ticker": "market"})
-kc = kc[(kc.ask - kc.bid <= 0.15) & (kc.ask > 0) & (kc.bid < 1)].sort_values("ts")
 up = pd.read_parquet("data/markets/polyus_prices.parquet")
-up = up[(up.yes_ask > 0) & (up.yes_ask < 1) & (up.no_ask > 0) & (up.no_ask < 1) & (up.yes_ask + up.no_ask - 1 <= 0.15)].sort_values("ts")
+kv = (kc.ask - kc.bid <= 0.15) & (kc.ask > 0) & (kc.bid < 1)
+uv = (up.yes_ask > 0) & (up.yes_ask < 1) & (up.no_ask > 0) & (up.no_ask < 1) & (up.yes_ask + up.no_ask - 1 <= 0.15)
+if a.old_quotes:  # before the fix: drop unusable points, so an older good quote is carried past them
+    kc, up = kc[kv], up[uv]
+else:  # fixed (longshot audit): a newer unusable point (empty / wide / one-sided book) voids the old quote
+    kc.loc[~kv, ["bid", "ask"]] = np.nan
+    up.loc[~uv, ["yes_ask", "no_ask"]] = np.nan
+kc, up = kc.sort_values("ts"), up.sort_values("ts")
 kg, ug = dict(tuple(kc.groupby("market"))), dict(tuple(up.groupby("market")))
+
+calib = {}
+if a.baseline == "calib":
+    # H31 (b): outcome vs logit(mid at the first usable quote at or after T - 24 h), minor leagues,
+    # both venues pooled, mirrored (each series from both sides, so the curve is side-neutral, no
+    # intercept); for each month fitted on earlier months only (>= 150 series).
+    allr = build_rows(m, "2026-01-01", 6, 6, a.theta)
+    allr = allr[allr.venue.isin(["kalshi", "polyus"]) & ~allr.league.isin(MAJOR_LEAGUES)]
+    allr = allr.sort_values("x_is_a", ascending=False).drop_duplicates(["series_id", "venue"])
+    cr = []
+    for x in allr.itertuples(index=False):
+        P = kg.get(x.market) if x.venue == "kalshi" else ug.get(x.market)
+        if P is None:
+            continue
+        cols = ["bid", "ask"] if x.venue == "kalshi" else ["yes_ask", "no_ask"]
+        w = P[(P.ts >= x.start - pd.Timedelta(hours=24)) & (P.ts < x.start)].dropna(subset=cols)
+        if w.empty:
+            continue
+        q = w.iloc[0]
+        mid = (q.bid + q.ask) / 2 if x.venue == "kalshi" else (q.yes_ask + 1 - q.no_ask) / 2
+        cr.append({"month": x.start.strftime("%Y-%m"), "mid": mid, "won": x.won, "venue": x.venue})
+    cr = pd.DataFrame(cr)
+    cr = pd.concat([cr, cr.assign(mid=1 - cr.mid, won=1 - cr.won)])
+    for mo in sorted(cr.month.unique()):
+        h = cr[cr.month < mo]
+        if len(h) // 2 >= 150:
+            z, y, b = np.asarray(_logit(h.mid.clip(0.01, 0.99))), h.won.to_numpy(float), 1.0
+            for _ in range(50):  # Newton steps for won ~ sigmoid(b * z), no intercept
+                pz = sig(b * z)
+                b -= np.sum((pz - y) * z) / max(np.sum(pz * (1 - pz) * z * z), 1e-9)
+            calib[mo] = float(b)
+    print("calibration slope by month (fitted on earlier months; >1 = favourites underpriced):",
+          {k: round(v, 3) for k, v in calib.items()})
 
 
 def quotes(df, cols, times, maxage=MAXAGE):
@@ -139,7 +182,19 @@ for (sid, venue), g in rows.groupby(["series_id", "venue"]):
             fee = kalshi_fee if venue == "kalshi" else (lambda v: taker_fee(v, a.theta))
             for pp, ask, ask_e, won, md, side in legs:
                 sig_cost = ask + fee(ask.fillna(0.5).to_numpy())
-                ok = ((pp - sig_cost) >= a.edge) & (sig_cost > 0.02) & (sig_cost < 0.98)
+                if a.baseline == "underdog":
+                    pp = md.copy()
+                    ok = (md < 0.5) & ask.notna() & (sig_cost > 0.02) & (sig_cost < 0.98)
+                    first = int(np.argmax(ask.notna().to_numpy())) if ask.notna().any() else None
+                    ok = ok & (pd.Series(np.arange(len(ok))) == first)  # only the first usable check
+                elif a.baseline == "calib":
+                    b = calib.get(r0.month)
+                    if b is None:
+                        continue
+                    pp = pd.Series(sig(b * _logit(md.clip(0.01, 0.99))))
+                    ok = ((pp - sig_cost) >= a.edge) & (sig_cost > 0.02) & (sig_cost < 0.98)
+                else:
+                    ok = ((pp - sig_cost) >= a.edge) & (sig_cost > 0.02) & (sig_cost < 0.98)
                 if not ok.any():
                     continue
                 i = int(np.argmax(ok.to_numpy()))
@@ -151,7 +206,8 @@ for (sid, venue), g in rows.groupby(["series_id", "venue"]):
                     continue
                 cost = float(ea + fee(np.array([ea]))[0])
                 # Closing prices for our side: last quote before the start (at most 60 min old).
-                cq = quotes(P, list(P.columns.drop(["market", "ts"], errors="ignore")), pd.DatetimeIndex([T - pd.Timedelta(minutes=1)]),
+                cq = quotes(P.dropna(subset=["bid", "ask"] if venue == "kalshi" else ["yes_ask", "no_ask"]),
+                            list(P.columns.drop(["market", "ts"], errors="ignore")), pd.DatetimeIndex([T - pd.Timedelta(minutes=1)]),
                             pd.Timedelta(minutes=60)).iloc[0]
                 if venue == "kalshi":
                     cmid, cbid = (cq.bid + cq.ask) / 2, cq.bid
@@ -171,6 +227,8 @@ for (sid, venue), g in rows.groupby(["series_id", "venue"]):
         if best and not best["skip"]:
             out.append({**best, "rule": rule})
 d = pd.DataFrame(out)
+if d.empty:
+    print(f"\n[{a.tag}] no bets"); raise SystemExit(0)
 d["edge"] = d.p - d.sig_cost
 d.to_parquet(f"data/processed/entry_check_{a.tag}.parquet", index=False)
 

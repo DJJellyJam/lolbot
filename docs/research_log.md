@@ -1396,3 +1396,121 @@ Kalshi markets of 2026 (about 2,750 matches; two markets per match):
 - Tried and dropped: an academy-name guard (a Youth / Academy / Challengers name maps only to a
   team with such a name). It made mapping worse (wrong 1.78%, skipped 7.9%) and didn't fix EDG
   Youth Team.
+
+### H31 model vs simple market bias (written 2026-12-22, before any of these numbers were computed)
+Question: is the entry-timing profit the model, or a bias in minor-league prices that any
+simple rule would collect?
+- **Calibration (descriptive):** minor-league series, Kalshi and Polymarket US separately,
+  July–October 2026 (and January–June for Kalshi once H30's data is in). Outcome vs price at
+  T − 24 h (first quote at or after T − 24 h) and at the close (last quote before the start),
+  in buckets <0.2, 0.2–0.3, 0.3–0.4, 0.4–0.5 for the underdog side (favourite = its mirror).
+- **Baselines, same mechanics as the conservative H27** (10-minute checks from T − 24 h to
+  T − 30 min, entry at the ask 2 minutes later plus 1c, fees, busy-team exclusion, one bet per
+  venue and series, cost 0.02–0.98):
+  - (a) **underdog:** buy the side whose mid is below 0.5 at the first check with a usable quote;
+  - (b) **calibration:** buy at the first check where the calibration curve says the cost is
+    at least 6c below the fair price. The curve is fitted out of sample: for each month, a
+    logistic fit of outcome on logit(mid at the first quote at or after T − 24 h), on earlier
+    months only (both venues pooled, minor leagues, >= 150 series), so no bet uses its own
+    month's outcomes.
+- **Comparison:** ROI, CI, units and CLV vs the model's conservative H27 on the same months.
+  Also the model's ROI on the bets where the baseline would not have bet, and the overlap.
+- **Reading, fixed in advance:** the model "clearly beats" a baseline if its ROI is higher and
+  the paired difference on a per-series basis (model P&L minus baseline P&L, series either
+  rule bet) has a 95% CI above 0. Otherwise the report says how much of the profit a no-model
+  rule reproduces.
+- Looks: about 10 more at 2026 prices.
+
+### Polymarket US long-shot audit (`scripts/research/longshot_audit.py`) and a quote fix
+**Bug found and fixed (all entry-timing runs):** the backtest dropped unusable quote points
+(empty, wide or one-sided book) and then carried the last good quote forward up to 10 minutes,
+past newer unusable points. In 8 of the 63 long shots the book had already gone wide or jumped
+(e.g. Brod n Friends vs DMG: NO ask 0.88 at entry, backtest paid 0.169; HMBLE 0.98 vs 0.053),
+mostly toward our side, and most of those won. Fixed in `entry_check.py`: a newer unusable
+point voids the old quote (`--old-quotes` reproduces the old rule).
+
+| Run (Jul–Oct, minor) | Kalshi | Polymarket US |
+|---|---|---|
+| Base, old quotes | 151 bets +26.1% | 261, +46.1% |
+| **Base, fixed** | 145, +26.4% [+15.4, +37.4] | 250, +42.0% [+31.7, +51.6] |
+| **Conservative (live preds, +2 min, +1c), fixed** | **121, +18.8% [+6.2, +31.8]**, CLV +2.1c / −0.1c | **200, +37.9% [+27.3, +48.4]**, CLV +8.3c / +7.5c |
+| Fixed 6 h, same mechanics, conservative | 47, −2.7% | 94, +26.3% |
+| Major leagues, base fixed | 41, −5.0% | 59, +12.8% |
+
+**Long shots (cost < 0.30), fixed base: 58 bets.**
+- Orientation and settlement are right: the venue's settlement and the OE result agree with
+  `won` in 58 of 58. YES is 23, NO 35; both sides win alike (43%).
+- Quotes were live, not static: the history has a point every minute and 54 of 58 asks had
+  changed within the 3 h before entry; 72% stayed within 0.5c for 10+ minutes after entry. The
+  4 that had stood still for 3+ hours all lost.
+- With a Kalshi quote at the same time (34): Kalshi's mid for our side 0.189 vs the Polymarket US
+  ask 0.201, and they won 26.5%: priced about right, no excess. Without one (24): won about 2 in 3.
+- **Where the excess is:** entries in the first 6 h after a market's first usable quote.
+  Long shots there won 54.8% at 20c (31 bets, +170%); later ones 29.6% at 19c (27, +61%). All
+  Polymarket US bets: first 6 h +67.6% (102), later +27.4% [+16.4, +37.9] (148). Conservative:
+  first 6 h +58.5% (73), later +27.7% [+14.9, +40.2] (127).
+- In the 47 markets whose mid moved > 50c in the last 24 h, the first quote picked the winner
+  only 34% of the time (vs 67% across all markets): new markets often open at a wrong price and
+  get corrected. The model catches some of it.
+- Polymarket US without long shots: base 192 bets +33.5% [+24.1, +42.2]; conservative 161 bets
+  +33.0% [+23.1, +43.3].
+- **Kalshi's cheap contracts did not lose:** base 18 bets +46.0% (won 33% at 23c); conservative
+  9 bets +2.6%. Kalshi had no opening-book effect to exploit in its minute data (its markets
+  open well before our window, and its book is two-sided from the start).
+- **Reading:** a third to a half of the Polymarket US profit comes from mispriced opening books.
+  That's plausible (thin new markets) but those quotes may have been for a few dollars. Until
+  the January depth logs show the size at those prices, count Polymarket US at about +27%
+  (entries after the first 6 h), not +38–42%.
+
+### H30 result — FAILS (Kalshi January–June 2026, conservative entry timing, as pre-registered)
+Kalshi 1-minute candles now cover 96–99% of matched KXLOLGAME markets in every month of 2026
+(5,497 markets, 4.2 M candles; `market_history kalshi-game-minute --all-kalshi`).
+- **Minor leagues, openers skipped:** 24 bets, ROI −3.4% [−33.6, +26.1], units −0.39, CLV vs
+  close mid −1.0c, vs close bid −3.2c. Fixed 6 h, same mechanics: 7 bets, −5.7%. By month:
+  Feb 1 bet, Apr 9 (−19.4%), May 10 (+18.6%), Jun 4 (−16.7%). Polymarket US: 1 bet.
+- **Major leagues (diagnostic):** 17 bets +7.5%; fixed 6 h 10 bets −62.5%.
+- **Fails:** the CI includes 0. Low power: the CI also includes July–October's +18.8%.
+- Diagnostic (after the result): only 500 eligible minor series (no blend before February,
+  openers skipped), and the model and market disagreed less (mean |model − market| at 6 h
+  0.07 in April–May vs 0.09–0.13 in July–October), so few 6c edges: 24 bets from 500 series vs
+  122 from about 866. At 6 h the model was slightly *more* accurate than the market in April
+  and May (0.555 vs 0.563, 0.491 vs 0.502) and less accurate in July–October.
+- **Consequence (pre-agreed):** `strategy_2027.md` section 6 applies: paper stakes halved
+  (eighth Kelly, cap 2.5%, in `live.py`), fixed 6 h scored alongside, expectation about 0%, no
+  real-money discussion before the February review.
+
+### Monthly stability (conservative rule, quote fix, rebuilt Kalshi data)
+
+| Month | Kalshi bets, ROI | Polymarket US bets, ROI |
+|---|---|---|
+| Feb–Jun 2026 (H30) | 24, −3.4% (Apr 9 −19.4%, May 10 +18.6%, Jun 4 −16.7%) | 1 (Polymarket US starts in June) |
+| Jul | 46, +10.1% | 47, +36.8% |
+| Aug | 51, +25.2% | 94, +26.0% |
+| Sep | 17, +38.7% | 46, +81.0% |
+| Oct | 8, −3.5% | 13, +11.1% |
+| Jul–Oct | 122, +18.8% [+6.2, +31.1] | 200, +37.9% [+27.3, +48.4] |
+
+No steady trend down within July–October (August and September are the best Kalshi
+months), but nothing in February–June and small, weak October samples. The edge is not
+established as stable across the year.
+
+### H31 result: model vs simple market bias (pre-registered above)
+Same mechanics as the conservative H27 (+2 min, +1c, fees, busy-team exclusion).
+- **Calibration of minor-league prices:** side-neutral slope of outcome on logit(mid at the first
+  quote from T − 24 h), fitted on earlier months: 1.37 (Apr fit), 1.23, 1.26, 1.19, 1.12, 1.15,
+  1.09 (Oct fit). Slope > 1: favourites are underpriced, long shots overpriced (the usual
+  favourite–long-shot bias), shrinking through the year.
+- **(a) Underdog at the first usable quote:** Kalshi Jul–Oct 765 bets −18.0% [−25.6, −10.5];
+  Polymarket US 823 bets −15.8%; Kalshi Jan–Jun 458 bets −20.8%. Loses heavily, as the
+  calibration predicts.
+- **(b) Calibration curve, edge >= 6c:** **no bets** in either period. The bias is worth at most
+  about 4c before spread and fee. Diagnostic at 2c (not pre-registered): Kalshi Jul–Oct 40 bets
+  +0.2%, Polymarket US 106 −8.0%; Kalshi Jan–Jun 233 −0.7%.
+- **Paired (model minus baseline P&L per series, 95% bootstrap CI):** Jul–Oct, model vs
+  underdog: Kalshi +0.27 [+0.18, +0.36], Polymarket US +0.31 [+0.20, +0.40]; vs calibration 2c:
+  Kalshi +0.16 [+0.01, +0.31], Polymarket US +0.39 [+0.24, +0.56]. Jan–Jun: vs underdog +0.28
+  [+0.17, +0.39]; vs calibration 2c −0.004 [−0.08, +0.08].
+- **Reading:** in July–October the profit is the model's, not a simple price bias: no no-model
+  rule makes money, and the model beats both by a clear margin. In January–June the model
+  doesn't beat the calibration rule (both about 0). The model's edge, where it exists, is
+  real information about teams, not a price-shape effect, but it is not present all year.

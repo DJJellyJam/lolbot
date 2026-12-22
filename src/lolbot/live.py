@@ -504,7 +504,8 @@ def team_index(tg: pd.DataFrame, asof: pd.Timestamp, days: int = 180) -> dict:
     for key, d in r.groupby("team_key"):
         d = d.sort_values("date")
         home = d.loc[~d["league"].isin(EVENT_LEAGUES), "league"]
-        idx[key] = {"names": {norm(n) for n in d["teamname"].dropna()}, "league": d["league"].iloc[-1],
+        names = {norm(n) for n in d["teamname"].dropna()}
+        idx[key] = {"names": names, "oe_names": set(names), "league": d["league"].iloc[-1],
                     "home": home.iloc[-1] if len(home) else d["league"].iloc[-1], "last": d["date"].iloc[-1]}
     # Leaguepedia names for the same teams (lolbot.identity): renamed / rebranded teams
     # match market names before their first game under the new name reaches OE.
@@ -512,15 +513,34 @@ def team_index(tg: pd.DataFrame, asof: pd.Timestamp, days: int = 180) -> dict:
     if af.exists():
         for lp_name, key in json.loads(af.read_text(encoding="utf-8")).items():
             if key in idx:
-                idx[key]["names"].add(norm(lp_name))
+                # Academy guard on aliases (part H): an academy / youth alias never joins a team
+                # whose OE names have no such marker, nor the reverse. Leaguepedia redirects put
+                # "EDward Gaming Youth Team" on the main EDward Gaming key.
+                own = any(_ACAD_RE.search(t) for t in idx[key]["names"] if t in idx[key].get("oe_names", idx[key]["names"]))
+                if bool(_ACAD_RE.search(norm(lp_name))) == own:
+                    idx[key]["names"].add(norm(lp_name))
     return idx
 
 
-def map_team(name: str, idx: dict) -> tuple[str | None, float]:
+# Academy / second-team markers (normalized names).
+_ACAD_RE = re.compile(r"\b(youth|academy|academia|challengers?|rising|junior|juniors|prime)\b")
+# Market names that must be read as another name (part H, verified renames). Normalized
+# market name -> normalized OE name.
+MANUAL_NAMES = {"lua": "lua eclub"}  # LUA Gaming -> LUA EClub (LES, 2026; old OE id dormant)
+
+
+def _mname(name: str) -> str:
     n = norm(name)
+    return MANUAL_NAMES.get(n, n)
+
+
+def map_team(name: str, idx: dict) -> tuple[str | None, float]:
+    n = _mname(name)
+    acad = bool(_ACAD_RE.search(n))  # one-way academy guard, as in map_pair
     # Highest similarity first; among equal scores, the team that played most recently
     # (a re-registered team keeps its name under a new OE id).
-    scored = sorted(((max(sim(n, t) for t in v["names"]), v["last"], k) for k, v in idx.items() if v["names"]),
+    scored = sorted(((max(sim(n, t) for t in v["names"]), v["last"], k) for k, v in idx.items() if v["names"]
+                     and (not acad or any(_ACAD_RE.search(t) for t in v.get("oe_names", v["names"])))),
                     reverse=True)
     scored = [(s, k) for s, _, k in scored]
     if not scored or scored[0][0] < 0.72:
@@ -537,8 +557,13 @@ def map_pair(team: str, opp: str, idx: dict) -> tuple[str | None, str | None]:
     pair that scores highest with a bonus when both teams last played in the same league
     (separates main teams from their academies, which share most of a name)."""
     def cands(name):
-        n = norm(name)
-        sc = [(max(sim(n, t) for t in v["names"]), k) for k, v in idx.items() if v["names"]]
+        n = _mname(name)
+        # One-way academy guard (part H): a market name with an academy marker maps only to a
+        # team whose own OE names have one. (Not the reverse: markets often drop the marker,
+        # e.g. "Los Heretics" for Team Heretics Academy.)
+        acad = bool(_ACAD_RE.search(n))
+        sc = [(max(sim(n, t) for t in v["names"]), k) for k, v in idx.items() if v["names"]
+              and (not acad or any(_ACAD_RE.search(t) for t in v.get("oe_names", v["names"])))]
         if not sc:
             return []
         best = max(s for s, _ in sc)
@@ -728,7 +753,9 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98
                         and (include_openers or not r.opener) and not r.stale_team and not r.reg_bo5
                         and not r.busy_team and not r.unconfirmed)
-            frac = min(0.05, max(0.0, 0.25 * edge / (1 - cost))) if pick else 0.0
+            # Eighth Kelly, cap 2.5% (halved 2026-12-22: H30, entry timing on Kalshi Jan-Jun, failed;
+            # docs/strategy_2027.md section 6).
+            frac = min(0.025, max(0.0, 0.125 * edge / (1 - cost))) if pick else 0.0
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
                         "event": r.event, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
