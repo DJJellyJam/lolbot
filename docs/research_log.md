@@ -1840,3 +1840,6 @@ the cent" was itself too high for a direct member. `kalshi_fee(p, contracts=None
   is a strategy change.
 
 **Part J look count.** H39 3, H40 1, H41 3, J2 2, J6 2, J8 fee re-runs 3: 14. Total about 360.
+
+**J6 follow-up (2026-12-22):** the user approved the four names; they are in `live.MANUAL_NAMES`.
+Re-checked with the live table itself: 5,298 right (96.5%), 14 wrong (unchanged, harmless), 181 skipped (3.3%).

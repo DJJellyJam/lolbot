@@ -526,7 +526,15 @@ def team_index(tg: pd.DataFrame, asof: pd.Timestamp, days: int = 180) -> dict:
 _ACAD_RE = re.compile(r"\b(youth|academy|academia|challengers?|rising|junior|juniors|prime)\b")
 # Market names that must be read as another name (part H, verified renames). Normalized
 # market name -> normalized OE name.
-MANUAL_NAMES = {"lua": "lua eclub"}  # LUA Gaming -> LUA EClub (LES, 2026; old OE id dormant)
+MANUAL_NAMES = {
+    "lua": "lua eclub",  # LUA Gaming -> LUA EClub (LES, 2026; old OE id dormant)
+    # Part J (J6), approved by the user 2026-12-22: 198 of 379 skipped 2026 markets recovered, 0 wrong.
+    "los": "ls",  # LOS -> LØS (norm drops the Ø)
+    "vivo keyd stars": "keyd stars",
+    "los heretics": "heretics academy",
+    "los heretics old": "heretics academy",
+    "drx": "kiwoom drx",
+}
 
 
 def _mname(name: str) -> str:

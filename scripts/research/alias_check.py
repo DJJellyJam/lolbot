@@ -1,4 +1,4 @@
-"""J6: what-if for four extra MANUAL_NAMES (not applied live): re-run the live mapping + schedule
+"""J6: what-if for four extra MANUAL_NAMES (applied live 2026-12-22): re-run the live mapping + schedule
 confirmation on every 2026 Kalshi market. Usage: alias_check.py k/n (shard) | alias_check.py report"""
 import json, sys
 import numpy as np, pandas as pd
@@ -10,7 +10,8 @@ NEW = {"LOS": "LØS", "Vivo Keyd Stars": "Keyd Stars", "Los Heretics": "Team Her
        "Los Heretics (OLD)": "Team Heretics Academy", "DRX": "Kiwoom DRX"}
 d = pd.read_parquet("data/processed/mapping_check.parquet").sort_values("start").reset_index(drop=True)
 if sys.argv[1] != "report":
-    L.MANUAL_NAMES.update({norm(a): norm(b) for a, b in NEW.items()})
+    # the names are live since 2026-12-22: test the live table itself
+    assert all(L.MANUAL_NAMES.get(norm(a)) == norm(b) for a, b in NEW.items())
     k, n = map(int, sys.argv[1].split("/"))
     names = {norm(x) for x in NEW}
     # only markets that name one of these teams, or any market of a series against them, can change

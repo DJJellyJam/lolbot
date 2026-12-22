@@ -59,7 +59,8 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
    the teams' home leagues or an international/cup event. A market name with an academy
    marker (Youth, Academy, Challengers, …) maps only to a team whose own OE names have one,
    academy aliases never join a main team, and verified renames are listed in
-   `live.MANUAL_NAMES` (LUA Gaming → LUA EClub).
+   `live.MANUAL_NAMES` (LUA Gaming → LUA EClub; LOS → LØS; Vivo Keyd Stars → Keyd Stars; Los
+   Heretics → Team Heretics Academy; DRX → Kiwoom DRX).
 5. **League:** the match's league is the Leaguepedia tournament's league (part F fix), else
    the team's home league. Competitions OE doesn't cover get no stand-in rows, so their
    teams trip the freshness guard.
@@ -203,6 +204,7 @@ below now applies.
   run window text corrected (0.5–24 h); expectation and look count updated; section 6 (H30
   failure plan) added.
 - 2026-12-22: H30 failed; section 6 applied: stakes halved in `live.py` (eighth Kelly, cap 2.5%), fixed 6 h comparison track, no real money before the February review.
+- 2026-12-22: four team names added to guard 4 (approved by the user): skipped markets 6.9% → 3.3% on 2026, no new wrong map.
 - 2026-12-22: part J: evaluation plan with fixed measures and scale-up / keep / stop rules (5a), fee note corrected (5b), look count 360.
 - 2026-12-22: **H35 adopted by the user**: entry window from 48 h instead of 24 h, half stake for entries 24–48 h before the start (`live.py`, `run_paper_picks.ps1`); section 5a (pending decision) removed.
 - 2026-12-22: part I: look count 345, early-2027 expectation (few bets before April), H35 pending decision (5a), execution notes (5b), `alt_route_cost` logged.
