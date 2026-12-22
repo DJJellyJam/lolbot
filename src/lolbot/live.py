@@ -672,6 +672,19 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             print(f"freshness guard: {int(mk['stale_team'].sum())} market rows skipped (a team played after OE data ends)")
     elif not simulate:
         print("freshness guard: no data/leaguepedia/schedule_recent.parquet (run `lolbot.leaguepedia recent`)")
+    # Busy-team guard (H27 entry timing, 2026-12-22): picks are made up to 24 h early, and the
+    # model's inputs are valid only if neither team plays another match before this one (the
+    # backtest required no game by either team between the bet and the start).
+    mk["busy_team"] = False
+    if rf.exists() and not simulate:
+        rs = pd.read_parquet(rf)
+        rs = rs[rs["start"] > now - pd.Timedelta(hours=3)]
+        other = [(frozenset(map_team(n, idx)[0] for n in (r.Team1, r.Team2)), r.start) for r in rs.itertuples(index=False)]
+        mk["busy_team"] = [any((tk in pr_ or ok_ in pr_) and pr_ != frozenset((tk, ok_)) and st < s0 - pd.Timedelta(minutes=30)
+                               for pr_, st in other)
+                           for tk, ok_, s0 in zip(mk["team_key"], mk["opp_key"], mk["start"])]
+        if mk["busy_team"].any():
+            print(f"busy-team guard: {int(mk['busy_team'].sum())} market rows skipped (a team plays another match first)")
     # Season-opener guard: the backtest never bet in a league's first 4 weeks (the rolling
     # rule needs 3 months of history) and on 2026 openers the model lost to the market
     # (log loss 0.654 vs 0.639). Openers are logged but never picked unless asked.
@@ -702,15 +715,17 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             edge = p - cost
             ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
             pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98
-                        and (include_openers or not r.opener) and not r.stale_team and not r.reg_bo5)
+                        and (include_openers or not r.opener) and not r.stale_team and not r.reg_bo5
+                        and not r.busy_team)
             frac = min(0.05, max(0.0, 0.25 * edge / (1 - cost))) if pick else 0.0
-            out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market, "team": team,
+            out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
+                        "event": r.event, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
                         "start": r.start.isoformat(), "p_model": round(float(r.p_model if team == r.team else 1 - r.p_model), 4),
                         "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
                         "cost": round(float(cost), 4), "edge": round(float(edge), 4), "pick": pick,
                         "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
-                        "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5),
+                        "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team),
                         "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
     res = pd.DataFrame(out)
     if res.empty:
@@ -720,19 +735,23 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                 "stake"]].to_string(index=False))
     if log:
         PAPER.mkdir(parents=True, exist_ok=True)
+        # Runs are every 10 minutes: keep the full record once per match (the run 5.5-6.5 h
+        # before the start, the old fixed-6 h decision) plus every row that is a pick.
+        lead = (pd.to_datetime(res["start"], utc=True) - now).dt.total_seconds() / 3600
         with open(PAPER / "considered.jsonl", "a", encoding="utf-8") as f:
-            for rec in res.to_dict("records"):
+            for rec in res[res["pick"] | ((lead >= 5.5) & (lead < 6.5) & (now.minute < 10))].to_dict("records"):
                 f.write(json.dumps(rec) + "\n")
-        # One paper pick per (venue, market, team): an earlier run's pick stands (the first
-        # decision about 6 h before the start is the one that is scored).
+        # One pick per venue and series (event): the first time the edge appears is the bet
+        # (H27 entry timing); later runs never add a second bet on the same series.
         pf = PAPER / "picks.jsonl"
-        seen = {(d["venue"], d["market"], d["team"]) for d in
-                (json.loads(x) for x in pf.read_text(encoding="utf-8").splitlines() if x.strip())} if pf.exists() else set()
+        key = lambda d: (d["venue"], d.get("event") or d["market"])
+        seen = {key(d) for d in (json.loads(x) for x in pf.read_text(encoding="utf-8").splitlines() if x.strip())} if pf.exists() else set()
         n_new = 0
         with open(pf, "a", encoding="utf-8") as f:
-            for rec in res[res["pick"]].to_dict("records"):
-                if (rec["venue"], rec["market"], rec["team"]) in seen:
+            for rec in res[res["pick"]].sort_values("edge", ascending=False).to_dict("records"):
+                if key(rec) in seen:
                     continue
+                seen.add(key(rec))
                 f.write(json.dumps(rec) + "\n")
                 n_new += 1
         print(f"logged {n_new} new paper picks ({int(res['pick'].sum()) - n_new} already logged) -> {pf} (no orders placed)")

@@ -25,8 +25,11 @@ explicit decision, a change to the ground rules, and hard loss and stake limits.
   features computed live. No refits of the model's inputs during the season.
 - **Blend weights:** the values in `data/paper/strategy.json` (created 2026-12-21, fitted on
   Jan–Nov 2026). Not refitted monthly; frozen for the season.
-- **Timing:** one decision per match, about 6 hours before the scheduled start
-  (the backtest's lead). See section 4 for the run schedule this needs.
+- **Timing (H27, part G):** markets are checked every 10 minutes from 24 h to 30 minutes
+  before the start; a series is picked the first time the edge is 6¢ or more, then never
+  again on that venue. Backtest Jul–Oct 2026: Kalshi +26% on 151 bets (fixed 6 h: +8% on 63),
+  Polymarket US +45% on 260 (fixed 6 h: +36% on 117). See the research log for the checks
+  and the remaining doubts about the size of the edge.
 - **Stake (for reporting only):** quarter Kelly, capped at 5% of a notional 100-unit
   bankroll. ROI is reported per bet at 1 unit as well.
 - The two venues are separate tracks. A series can be picked on both; each is scored on its
@@ -44,6 +47,8 @@ explicit decision, a change to the ground rules, and hard loss and stake limits.
 5. **League:** the match's league is the Leaguepedia tournament's league (part F fix), else
    the team's home league. Competitions OE doesn't cover get no stand-in rows, so their
    teams trip the freshness guard.
+6. **Busy team (H27):** either team has another match on the Leaguepedia schedule before
+   this one. The prediction would be out of date by the start.
 
 ## 3. What is not in the strategy (tested and not adopted)
 
@@ -58,10 +63,10 @@ explicit decision, a change to the ground rules, and hard loss and stake limits.
 
 - `python -m lolbot.live picks` evaluates open markets starting 4–8 h from now and writes
   `data/paper/considered.jsonl` and `picks.jsonl`; `python -m lolbot.live settle` scores them.
-- **Run schedule:** Task Scheduler task `lolbot-paper-picks`, hourly from 2027-01-02, evaluates
-  matches starting 5.5–6.5 h from now, so each match is decided once, about 6 h before its start.
-  Only the first pick per market and team is logged. The twice-daily update no longer makes
-  picks (it settles them). Registered 2026-12-22 with the user's OK.
+- **Run schedule:** Task Scheduler task `lolbot-paper-picks`, every 10 minutes from
+  2027-01-02, evaluates matches starting 0.5–24 h from now. Only the first pick per venue and
+  series is logged. The Leaguepedia schedule and settlement refresh hourly. The twice-daily
+  update no longer makes picks. Registered 2026-12-22 with the user's OK.
 - The price logger (from 2027-01-02) records prices and order-book depth on Kalshi,
   Polymarket and Polymarket US every 10 minutes. Depth decides later whether Polymarket US
   picks could have been filled.
@@ -84,3 +89,5 @@ explicit decision, a change to the ground rules, and hard loss and stake limits.
 
 - 2026-12-22: written (part F). Frozen from 2027-01-15.
 - 2026-12-22: hourly picks task registered (section 4); first pick per market kept.
+- 2026-12-22: entry timing changed to "first 6¢ edge from 24 h to 30 min before" (H27 passed),
+  10-minute runs, busy-team guard added.

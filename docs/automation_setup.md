@@ -109,7 +109,7 @@ You can delete or reset the bot password on the same page at any time.
 | Task Scheduler task | When | What |
 |---|---|---|
 | `lolbot-daily-update` | Daily at 07:30 and 19:30 local time | `scripts\update_daily.ps1` runs `python -m lolbot.daily`. Steps: OE download (Drive API, then public link) → Leaguepedia scoreboards for the last 10 days → bridge rows (Leaguepedia games OE doesn't have yet, in OE format) → processed tables, ratings and features → roster moves and schedule → 2027 team identity → next season's tournaments and rosters (weekly) → Polymarket US price history → settlement of paper picks. In January the new year's OE file is optional (a warning until OE starts it). |
-| `lolbot-paper-picks` | Hourly from 2027-01-02 00:05 | `scripts\run_paper_picks.ps1`: Leaguepedia schedule → paper picks for matches starting 5.5–6.5 h from now (each match decided once, about 6 h before) → settlement. No orders. Log: `logs\paper_picks.log`. |
+| `lolbot-paper-picks` | Every 10 minutes from 2027-01-02 00:03 | `scripts\run_paper_picks.ps1`: Leaguepedia schedule (hourly) → paper picks for matches starting 0.5–24 h from now, one pick per venue and series, the first time the edge appears (H27) → settlement (hourly). No orders. Log: `logs\paper_picks.log`. |
 | `lolbot-price-logger` | Every 10 minutes from 2027-01-02 00:00 | `scripts\run_price_logger.ps1 --include-props` takes snapshots of Kalshi, Polymarket and Polymarket US. For markets starting within 48 hours it also records the top 10 order-book levels. |
 
 Where to look:

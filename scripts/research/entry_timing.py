@@ -14,6 +14,7 @@ from lolbot.polyus import taker_fee
 ap = argparse.ArgumentParser()
 ap.add_argument("--theta", type=float, default=0.0695)
 ap.add_argument("--edge", type=float, default=0.06)
+ap.add_argument("--preds", default=None, help="parquet with series_id, team_a, p_series_a to use for Jul-Oct (leak test)")
 ap.add_argument("--placebo2", type=int, default=None, help="seed: real blend weights, shuffled predictions at bet time")
 ap.add_argument("--placebo", type=int, default=None, help="seed: shuffle the model's series predictions (diagnostic)")
 a = ap.parse_args()
@@ -22,6 +23,15 @@ W0, W1 = pd.Timestamp("2026-07-01", tz="UTC"), pd.Timestamp("2026-11-01", tz="UT
 sig = lambda z: 1 / (1 + np.exp(-z))
 
 _m = load_model("trprroster")
+if a.preds:  # replace Jul-Oct predictions (the blends are still fitted on earlier months)
+    alt = pd.read_parquet(a.preds).drop_duplicates("series_id").set_index("series_id")
+    j = _m.series_id.isin(alt.index)
+    same = alt.reindex(_m.series_id[j]).team_a.to_numpy() == _m.loc[j, "team_a"].to_numpy()
+    pa = alt.reindex(_m.series_id[j]).p_series_a.to_numpy()
+    _m.loc[j, "p_series_a"] = [x if s_ else 1 - x for x, s_ in zip(pa, same)]
+    late = (_m.start >= W0) & ~j
+    _m = _m[~late]
+    print(f"--preds: replaced {int(j.sum())} predictions; dropped {int(late.sum())} Jul+ series without one")
 if a.placebo is not None:  # destroys the model's information, keeps its distribution
     rng = np.random.default_rng(a.placebo)
     _m = _m.copy(); ok_ = _m["p_series_a"].notna(); _m.loc[ok_, "p_series_a"] = rng.permutation(_m.loc[ok_, "p_series_a"].to_numpy())
@@ -113,7 +123,7 @@ for (sid, venue), g in rows.groupby(["series_id", "venue"]):
         rec[f"n_times{win_h}"] = len(times)
     out.append(rec)
 d = pd.DataFrame(out)
-if a.placebo is None and a.placebo2 is None:
+if a.placebo is None and a.placebo2 is None and not a.preds:
     d.to_parquet("data/processed/entry_timing.parquet", index=False)
 
 
