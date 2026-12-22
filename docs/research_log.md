@@ -1195,3 +1195,29 @@ H19 replicated exactly (111 bets, +23.8% [+9.0, +40.0], 77% on Polymarket US).
 
 **Look count after part F:** about 205 before; part F added about 40 (H24 about 6, H25
 about 8, diagnostics about 10, H26 about 16). **About 245 looks at 2026 market results.**
+
+## Part G (2026-12-22): more edges for a real-money season. Hypotheses written BEFORE testing
+
+Context: the user plans to trade the 2027 season with real money on Kalshi and Polymarket
+US. The search is for edges that hold up, not for the best 2026 number. Same rules: fixed
+in advance, one run each, every result is a 2026 look.
+
+- **H27 Entry timing (bet when the price is there, not at a fixed 6 h).** Series Jul–Oct
+  2026, minor leagues, each venue separately with its own rolling monthly blend (as H19). The
+  model probability is the series' pre-match prediction, valid only at times after both
+  teams' last game before the series. Check every 10 minutes (the 2027 logger cadence) from
+  T − 24 h to T − 30 min (T = OE start), using the 1-minute quote at most 10 minutes old,
+  spread ≤ 15c. Bet the first time the edge (blend − all-in cost) is ≥ 6c on either team;
+  one bet per series and venue, held to settlement. Also registered: the same from T − 12 h.
+  Compared on the same series with the fixed 6 h rule. **Pass:** ROI and units both higher
+  than the 6 h rule, Polymarket US at the API fee (θ 0.0695), Kalshi at its fee.
+- **H29 Single-venue pricing, out of window.** The part F diagnostic (Polymarket US bets
+  earned most when Kalshi had no usable quote) is re-tested on months it was not found in:
+  Apr 16 – Jun 30 2026, 6 h, minor leagues, edge ≥ 6c, API fee. Blend for Polymarket US =
+  the Kalshi blend fitted on Jan–Mar 2026 Kalshi rows, applied to the Polymarket US mid.
+  "Kalshi absent" = Kalshi didn't list the series, or had no 1-minute quote ≤ 10 minutes old
+  with spread ≤ 15c at the bet time. **Pass:** the Kalshi-absent group has ROI > 0 with the
+  90% CI above 0, and higher than the group where Kalshi was quoting.
+- **Capacity (descriptive):** Kalshi contracts traded in the 6 h before the start, and
+  Polymarket US quote changes, for markets the frozen rule bets. This is not a return test;
+  it sizes how much money the edge can absorb.
