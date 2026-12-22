@@ -58,11 +58,10 @@ explicit decision, a change to the ground rules, and hard loss and stake limits.
 
 - `python -m lolbot.live picks` evaluates open markets starting 4–8 h from now and writes
   `data/paper/considered.jsonl` and `picks.jsonl`; `python -m lolbot.live settle` scores them.
-- **Gap to fix before mid-January:** the daily update runs picks only at 07:30 and 19:30.
-  With a 4–8 h window, that sees only matches starting 11:30–15:30 and 23:30–03:30 local,
-  about a third of the schedule. The plan is an hourly picks run with a 5.5–6.5 h window, so
-  each match is evaluated once, about 6 h before its start. It needs a new scheduled task (or
-  adding picks to the 10-minute price logger task), which needs the user's OK.
+- **Run schedule:** Task Scheduler task `lolbot-paper-picks`, hourly from 2027-01-02, evaluates
+  matches starting 5.5–6.5 h from now, so each match is decided once, about 6 h before its start.
+  Only the first pick per market and team is logged. The twice-daily update no longer makes
+  picks (it settles them). Registered 2026-12-22 with the user's OK.
 - The price logger (from 2027-01-02) records prices and order-book depth on Kalshi,
   Polymarket and Polymarket US every 10 minutes. Depth decides later whether Polymarket US
   picks could have been filled.
@@ -84,3 +83,4 @@ explicit decision, a change to the ground rules, and hard loss and stake limits.
 ## Change log
 
 - 2026-12-22: written (part F). Frozen from 2027-01-15.
+- 2026-12-22: hourly picks task registered (section 4); first pick per market kept.

@@ -67,11 +67,16 @@ def run_step(name: str, args: list[str], log, timeout: int = 3600) -> dict:
 def steps(now: datetime) -> list[tuple[str, list[str], bool]]:
     """(name, module args, critical). Non-critical failures are warnings."""
     y = now.year
-    years = [str(y - 1), str(y)] if now.month == 1 and now.day <= 31 else [str(y)]
+    # In January the new year's OE file may not exist yet (OE starts it after the first
+    # games): its download is a warning there, not a critical failure.
+    new_year_optional = now.month == 1
+    season_y = y + 1 if now.month == 12 else y
     since = (now - pd.Timedelta(days=10)).strftime("%Y-%m-%d")
     roster_since = (now - pd.Timedelta(days=14)).strftime("%Y-%m-%d")
     return [
-        ("OE download " + "+".join(years), ["lolbot.oracles_elixir", *years], True),
+        *([("OE download " + str(y - 1), ["lolbot.oracles_elixir", str(y - 1)], True),
+           ("OE download " + str(y), ["lolbot.oracles_elixir", str(y)], False)] if new_year_optional
+          else [("OE download " + str(y), ["lolbot.oracles_elixir", str(y)], True)]),
         ("Leaguepedia scoreboards", ["lolbot.lp_bridge", "fetch", "--since", since], True),
         ("Leaguepedia bridge rows", ["lolbot.lp_bridge", "rows"], True),
         ("processed tables", ["lolbot.data"], True),
@@ -80,11 +85,18 @@ def steps(now: datetime) -> list[tuple[str, list[str], bool]]:
         ("patch features", ["lolbot.extra_features", "patch"], True),
         ("Leaguepedia roster moves", ["lolbot.leaguepedia", "rosterchanges", "--since", roster_since], False),
         ("Leaguepedia schedule", ["lolbot.leaguepedia", "recent"], False),
+        # Next season's tournaments and rosters (team identity for rebuilt rosters), weekly.
+        *([("Leaguepedia season " + str(season_y), ["lolbot.leaguepedia", "season", "--year", str(season_y)], False)]
+          if _older_than(ROOT / "data" / "leaguepedia" / f"tournaments_{season_y}.parquet", 6 * 24) else []),
         ("team identity", ["lolbot.identity"], False),
         ("Polymarket US history", ["lolbot.polyus", "fetch"], False),
-        ("paper picks (no orders)", ["lolbot.live", "picks"], False),
+        # Paper picks run hourly in their own task (lolbot-paper-picks, 5.5-6.5 h window).
         ("settle paper picks", ["lolbot.live", "settle"], False),
     ]
+
+
+def _older_than(path: Path, hours: float) -> bool:
+    return not path.exists() or (time.time() - path.stat().st_mtime) > hours * 3600
 
 
 def _age_h(ts) -> float | None:
@@ -99,8 +111,14 @@ def freshness() -> list[dict]:
     out = []
     lp_last = None
     try:
-        g = pd.read_parquet(ROOT / "data" / "leaguepedia" / "sb_games.parquet", columns=["DateTime_UTC"])
-        lp_last = g["DateTime_UTC"].max()
+        # Newest Leaguepedia game in a competition OE covers (shows, cups and lower divisions
+        # that OE never has would otherwise make the data look stale between seasons).
+        from lolbot.lp_bridge import _league_token, league_map
+        g = pd.read_parquet(ROOT / "data" / "leaguepedia" / "sb_games.parquet", columns=["DateTime_UTC", "OverviewPage"])
+        mf = ROOT / "data" / "leaguepedia" / "bridge_maps.json"
+        lm = league_map(json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {})
+        g = g[g["OverviewPage"].map(_league_token).isin(set(lm))]
+        lp_last = g["DateTime_UTC"].max() if len(g) else None
     except Exception as e:
         out.append({"check": "Leaguepedia scoreboards", "ok": False, "level": "warn", "note": str(e)[:200]})
     try:

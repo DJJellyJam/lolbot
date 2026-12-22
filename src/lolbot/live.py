@@ -723,10 +723,19 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
         with open(PAPER / "considered.jsonl", "a", encoding="utf-8") as f:
             for rec in res.to_dict("records"):
                 f.write(json.dumps(rec) + "\n")
-        with open(PAPER / "picks.jsonl", "a", encoding="utf-8") as f:
+        # One paper pick per (venue, market, team): an earlier run's pick stands (the first
+        # decision about 6 h before the start is the one that is scored).
+        pf = PAPER / "picks.jsonl"
+        seen = {(d["venue"], d["market"], d["team"]) for d in
+                (json.loads(x) for x in pf.read_text(encoding="utf-8").splitlines() if x.strip())} if pf.exists() else set()
+        n_new = 0
+        with open(pf, "a", encoding="utf-8") as f:
             for rec in res[res["pick"]].to_dict("records"):
+                if (rec["venue"], rec["market"], rec["team"]) in seen:
+                    continue
                 f.write(json.dumps(rec) + "\n")
-        print(f"logged {int(res['pick'].sum())} paper picks -> {PAPER / 'picks.jsonl'} (no orders placed)")
+                n_new += 1
+        print(f"logged {n_new} new paper picks ({int(res['pick'].sum()) - n_new} already logged) -> {pf} (no orders placed)")
     return res
 
 
