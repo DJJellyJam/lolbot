@@ -40,8 +40,13 @@ MK = ROOT / "data" / "markets"
 KALSHI_FEE_RATE = 0.07  # taker fee = ceil_to_cent(0.07 * P * (1-P)) per $1 contract
 
 
-def kalshi_fee(p: np.ndarray) -> np.ndarray:
-    return np.ceil(KALSHI_FEE_RATE * p * (1 - p) * 100 - 1e-9) / 100
+def kalshi_fee(p: np.ndarray, contracts: int = 1) -> np.ndarray:
+    """Kalshi taker fee per contract: round up(0.07 x C x P x (1 - P)) to the cent, for an order
+    of C contracts. Kalshi's fee-rounding doc keeps one fee accumulator per order across fills,
+    so the round-up applies to the order, not each contract; C = 1 (the default) is the
+    conservative per-contract bound used in every result so far. At C >= 10 the fee is about
+    0.4c lower per contract (part I, H37: +1 point of ROI on entry timing)."""
+    return np.ceil(KALSHI_FEE_RATE * contracts * p * (1 - p) * 100 - 1e-9) / 100 / contracts
 
 
 def _logit(p):

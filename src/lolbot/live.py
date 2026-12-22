@@ -729,6 +729,9 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     mk["opener"] = [(lg not in first_this_year.index) or (now - first_this_year[lg] < pd.Timedelta(days=28))
                     for lg in mk["league"]]
     L = lambda p: np.log(np.clip(p, 1e-3, 1 - 1e-3) / (1 - np.clip(p, 1e-3, 1 - 1e-3)))
+    # H36 (execution note, logging only): on Kalshi the same outcome can also be bought as NO
+    # on the opponent's market, at 1 - that market's YES bid. Logged per pick as alt_route_cost.
+    k_bid = {(e, t): b for v, e, t, b in zip(mk["venue"], mk["event"], mk["team"], mk["bid"]) if v == "kalshi"}
     out = []
     for r in mk.itertuples(index=False):
         s = strat.get(r.venue)
@@ -764,6 +767,10 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                         "cost": round(float(cost), 4), "edge": round(float(edge), 4), "pick": pick,
                         "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
                         "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team), "unconfirmed": bool(r.unconfirmed),
+                        "alt_route_cost": (round(float((1 - k_bid[(r.event, r.opponent)])
+                                                       + kalshi_fee(np.array([1 - k_bid[(r.event, r.opponent)]]))[0]), 4)
+                                           if r.venue == "kalshi" and (r.event, r.opponent) in k_bid
+                                           and 0 < k_bid[(r.event, r.opponent)] < 1 else None),
                         "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
     res = pd.DataFrame(out)
     if res.empty:

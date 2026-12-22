@@ -87,16 +87,35 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 
 - **Expectation going in:** Kalshi about 0% per bet, possibly slightly negative (H30 failed:
   January–June showed no edge; July–October's conservative +18.8% may be specific to that
-  period). 2026 market results have been looked at about 330 times. Polymarket US: unknown until the
+  period). 2026 market results have been looked at about 345 times. Few bets are expected in
+  January–March (Kalshi listed few minor-league matches early in 2026, the opener guard skips
+  each league's first 4 weeks), so the February review will have too few bets to judge; the
+  April review is the first real read. Polymarket US: unknown until the
   depth logs show the size behind opening-book quotes; plan on the after-6-h figure at most.
 - **Reported monthly** (in the status report): bets, ROI with a 90% bootstrap CI, units,
   closing-line value against the closing mid and against the closing bid, by venue and by
   league; picks skipped by each guard; and the look count.
-- **Review dates:** end of February and end of April 2027. A review can propose changes;
+- **Review dates:** end of February and end of April 2027 (April is the first with enough bets). A review can propose changes;
   they are told to the user before they apply, and the frozen track keeps running.
 - **Before real money is even discussed** (not before the end-of-February review, H30 failed): at least 150 Kalshi paper bets, ROI CI above zero,
   CLV against the closing mid positive, and depth logs showing the bets could have been
   filled at the logged price.
+
+## 5a. Pending decision (for the user, before the 2027-01-15 freeze)
+
+- **H35, an earlier entry window (from 48 h instead of 24 h before the start), passed its
+  pre-registered test** (Kalshi +21.0% on 135 bets vs +18.8% on 122; Polymarket US +38.1% on
+  237 vs +37.9% on 200; units higher on both). The extra 24–48 h entries are weaker (Kalshi
+  +12.7%, Polymarket US +27.5%) and use an older prediction. Not applied: the window stays
+  0.5–24 h unless the user approves the change.
+
+## 5b. Execution notes (no rule change)
+
+- Kalshi picks log `alt_route_cost` (NO on the opponent's market) next to the YES cost; the
+  cheaper route saved 0.55¢ per bet in the backtest (H36).
+- Kalshi's fee is rounded up per order, not per contract (fee-rounding doc; the fee PDF is
+  still to read), about 0.4¢ per contract less than the backtest's per-contract bound at
+  10+ contracts (H37). The backtest keeps the conservative bound.
 
 ## 6. If H30 fails (Kalshi January–June, pre-registered in the research log)
 
@@ -125,3 +144,4 @@ below now applies.
   run window text corrected (0.5–24 h); expectation and look count updated; section 6 (H30
   failure plan) added.
 - 2026-12-22: H30 failed; section 6 applied: stakes halved in `live.py` (eighth Kelly, cap 2.5%), fixed 6 h comparison track, no real money before the February review.
+- 2026-12-22: part I: look count 345, early-2027 expectation (few bets before April), H35 pending decision (5a), execution notes (5b), `alt_route_cost` logged.

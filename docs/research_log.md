@@ -1514,3 +1514,192 @@ Same mechanics as the conservative H27 (+2 min, +1c, fees, busy-team exclusion).
   rule makes money, and the model beats both by a clear margin. In January–June the model
   doesn't beat the calibration rule (both about 0). The model's edge, where it exists, is
   real information about teams, not a price-shape effect, but it is not present all year.
+
+## Part I (written 2026-12-22, before any of these numbers were computed)
+Same rules: no strategy change from diagnostics; model variables gated on 2024-25 (walk-forward
+series log loss AND ECE improve, paired vs the adopted model; then Kalshi CLV on 2026 not
+worse); every 2026 look counted. Count before part I: about 330.
+
+**I1 (diagnostic): why January–June had few bets.** By month of 2026: Kalshi markets listed,
+share with a usable quote (spread <= 15c) at any 10-minute check from T − 24 h to T − 30 min,
+median spread over those checks, contracts traded T − 24 h to start, model vs market log loss
+at 6 h (minor), and series reaching a 6c edge (conservative mechanics, before guards and with
+them). No strategy change from it.
+
+**H35 opening books, extended window.** First measure listing lead (first usable quote minus
+start) for Polymarket US and Kalshi markets. If at least 25% of minor-league Polymarket US
+markets have their first usable quote more than 24 h before the start, test the conservative
+rule (live-code predictions, +2 min, +1c, quote fix, Jul–Oct, minor) with checks from listing
+(capped at 72 h before) instead of 24 h. Also report the opening-book profit (entries within
+6 h of the first usable quote) inside and outside the current window.
+- Pass: ROI and units above the current window's on the same venue, CI lower bound > 0, and
+  Kalshi not worse. Then it goes to the user before any change (frozen from 2027-01-15).
+
+**H36 cheapest route.** For every bet of the conservative rule, the cost of the same outcome
+by the other route: Kalshi = NO on the opponent's market (1 − opponent's YES bid, plus fee)
+vs YES on ours; Polymarket US = NO ask vs (only one market per match, so its "other route" is
+already the both-sides rule; reported for completeness). Rule: same signal, buy the cheaper
+route. Report cents per bet saved, ROI. Pass: lower average cost with no fewer bets. Cost
+saving is mechanical, so if it passes it is adopted as an execution note for the paper log
+(the pick logs both routes).
+
+**H37 Kalshi fee per order vs per contract.** Read Kalshi's fee schedule. If the fee is rounded
+up per order, refit the backtest fee at realistic order sizes (10, 50, 100 contracts) and
+report the effect. Documentation check plus arithmetic; no pass/fail.
+
+**H38 edge-protected resting bids (low priority).** On top of the taker entry, rest a bid at
+blend fair value − 6c (Kalshi YES) from the signal to T − 30 min; a fill counts only when a
+later 1-minute candle trades strictly below the bid (trade_low < bid). Report fills, ROI of
+filled orders, CLV. Pass: filled orders ROI > 0 with CI lower bound > 0.
+
+**Liquidity incentives (report only):** read Kalshi's and Polymarket US's public docs for
+liquidity rewards or maker incentives on LoL markets.
+
+**H32 coach draft quality.** Per game, draft gain = H13 post-draft win probability minus
+pre-draft probability, for the coached team. Head coach per team and game from Leaguepedia
+tournament rosters (Coach / Head Coach role) for 2023–2026 tournaments.
+- Persistence first (2023–2025 games only): split each coach's games at random into halves;
+  correlation of shrunk per-coach mean draft gain across halves (coaches with >= 40 games);
+  and for coaches who changed teams, correlation of old-team vs new-team mean. Persists if the
+  split-half correlation is > 0.2 with p < 0.05.
+- Only if it persists: pre-match variable = the current head coach's shrunk draft rating from
+  games before the match (shrinkage k = 60 games toward 0), into the adopted GBM via `--extra`.
+  Gate as usual. Also reported for Fearless games 3–5 (2025 onward).
+
+**H33 aging curve at the season reset.** Player birthdates from Leaguepedia Players. For each
+player with games in both seasons, the change in their per-player rating component across
+the off-season (last 10 games of year Y vs first 10 of Y+1, from the model's player-level
+features) regressed on age at the reset (piecewise linear, knots 20, 23, 26). Apply the
+fitted change to each player's carried-over rating at the season reset.
+- Evaluate: series log loss on the 2024, 2025 and 2026 openers (a league's first 28 days),
+  paired vs the adopted model, and the usual 2024-25 gate. 2026 openers also vs the Kalshi
+  price (one look). Pass: gate passes AND opener log loss improves in at least two of the
+  three years. Loosening the opener guard needs the model to beat the Kalshi price on 2026
+  openers, and goes to the user first.
+
+**H34 mechanical meta x age:** only if H33 passes; otherwise skipped.
+
+### Part I results (1): regime, opening books, execution, mapping
+
+**I1 why January–June had few bets (diagnostic, `scripts/research/i1_regime.py`).**
+- Kalshi listed few minor-league markets early: matched minor markets per month Jan 40,
+  Feb 70, Mar 222, Apr 513, May 318, Jun 158, Jul 569, Aug 675, Sep 498, Oct 122 (two markets
+  per series). Majors were listed all year (236–378 a month in Jan–May).
+- Quote quality was not worse early: usable quote at some check 93–100% every month, usable
+  share of checks 0.83–0.93, median spread 2–4c all year. Median dollar volume per minor
+  market T − 24 h to start: Jan $278, Feb $760, Mar $868, Apr $370, May $403, Jun $711, Jul
+  $524, Aug $746, Sep $949, Oct $4,371. Not a thin-early / busy-late pattern.
+- Eligible minor series (blend available, conservative rule, openers kept): Feb 35, Mar 107, Apr
+  256, May 150, Jun 65 vs Jul 249, Aug 332, Sep 226, Oct 59. No blend in January (needs 150
+  earlier series); the opener guard removes most of Jan–Mar.
+- Bets (openers kept): Feb 1, Mar 5, Apr 9, May 10, Jun 7 vs Jul 48, Aug 56, Sep 27, Oct 6. Per
+  eligible series: 3.5% (Apr), 6.7% (May) vs 12–19% (Jul–Sep).
+- Two causes: (1) league mix: five leagues listed only from July (EBL, WSCI, AL, NL, DCGI) gave
+  34 of 137 bets; (2) within the same leagues the bet rate rose (LCK CL 3% → 17%, ROL 3% → 23%,
+  LFL 0% → 10%, PRM 1% → 8%), because model and market disagreed less in spring (mean
+  |model − market| 0.07 in Apr–May vs 0.09–0.13 Jul–Oct).
+- Model vs market log loss at 6 h, minor: the model was slightly better than the market in
+  Apr (0.555 vs 0.563) and May (0.491 vs 0.502), worse in Jul–Oct. So not a broken model in
+  spring; when the model and market agreed, there was little to bet, and the few bets lost.
+- **Reading:** a market regime more than a model problem: Kalshi's minor-league coverage
+  expanded mid-year into new, less-efficient leagues, and in the established ones the market
+  and model agreed more in spring. **Implication for early 2027:** expect few paper bets in
+  January–March (few minor listings, opener guard, no blend refits needed since the weights
+  are frozen); the February review will have too few bets to judge, so the April review is
+  the first real read.
+
+**H35 opening books, extended window — passes, waiting for the user.**
+- Listing lead (our history starts 48 h before each match, so earlier listings are cut off at
+  48 h): minor Polymarket US markets' first usable quote median 44.6 h before the start, 70%
+  more than 24 h before; Kalshi minor 43.0 h, 61% (Kalshi's own open time median 71 h).
+- Conservative rule with checks from 48 h (cap of the data, not 72 h): Kalshi 135 bets +21.0%
+  [+9.0, +32.7], +15.45 units (current window 122, +18.8%, +12.37); Polymarket US 237 bets
+  +38.1% [+27.7, +48.0], +43.88 units (current 200, +37.9%, +36.81). **Passes as written**
+  (ROI and units above the current window's, CI > 0, Kalshi not worse).
+- The new entries (24–48 h): Kalshi 62 bets +12.7% [−3.4, +27.7]; Polymarket US 110 bets +27.5%
+  [+13.2, +42.3]. Less than the 0.5–24 h entries (+28.7%, +47.5% in this run).
+- Leak check: live-code predictions are made as of the day before the match; for 38 Kalshi and
+  71 Polymarket US entries that is after the entry time. Those did no better (+19.5%, +23.6%),
+  so the gain is not from it, but in live use a 48 h entry uses an older prediction.
+- Opening-book profit (entries in a market's first 6 h of usable quotes) outside the current
+  window: Kalshi 2.45 of 9.65 units; Polymarket US 13.98 of 31.34 units (45%).
+- Not adopted: a change to the frozen strategy goes to the user first (before 2027-01-15).
+
+**H36 cheapest route — passes (small).** Kalshi conservative bets, both routes quoted: 100 of
+122. NO on the opponent's market cheaper in 21, equal in 28, YES cheaper in 51. Always taking
+the cheaper route saves 0.55c per bet (max 12c): ROI +17.9% → +19.1% on those 100. Jan–Jun:
+0.36c. No sign that YES is systematically overpriced in these markets. Adopted as logging
+only: the paper pick can record both routes' cost (execution note, no rule change).
+
+**H37 Kalshi fee rounding.** Kalshi's fee-rounding doc (docs.kalshi.com/getting_started/
+fee_rounding): fees accumulate per order across all fills, "so that the total fee converges to
+what a single equivalent fill would cost". The fee PDF itself (round up(0.07 × C × P × (1 − P)))
+was rate-limited (HTTP 429) and is still to confirm. If rounding is per order: fee per
+contract 1.96c → 1.59c (10 contracts) → 1.54c (50+); entry timing ROI +18.8% → +19.7% (10)
+→ +19.8% (50+); H30 −3.4% → −2.6%. `backtest.kalshi_fee(p, contracts=1)` now takes an order
+size; the default stays the conservative per-contract bound until the PDF confirms.
+
+**H38 resting bids — design flaw, not a pass.** A bid at blend fair − 6c sits at or above the
+ask whenever the taker signal fires (the taker needs edge >= 6c after the fee), so it is
+mostly extra size at about the signal price, not a resting order. With that caveat: Kalshi
+Jul–Oct 110 of 122 "filled" (a later trade strictly below the bid), +17.7% [+3.7, +31.6],
+won 63.6% vs 66.7% unfilled (little adverse selection); Jan–Jun 19 filled +8.4%. Verdict:
+taking extra size at the signal price looks as good as the first contract; a true below-ask
+resting test needs a deeper discount (e.g. fair − 10c) and order-book depth (January logs).
+
+**Liquidity incentives (report only; public docs, 2026-12-22).**
+- Kalshi Liquidity Incentive Program (help.kalshi.com, Nov 2026): all markets potentially
+  eligible, active periods shown on each market page (no LoL-specific list); resting orders
+  scored by size (target 100–20,000 contracts) and distance from a reference price, sampled
+  each second; $1–$1,000 per market per day; U.S. members only; program ends 2027-01-01.
+- Polymarket US: maker pays no fee on standard trades; maker rebates only from tier 2 (over
+  $10 M maker volume); a Liquidity Incentive Program scores resting limit orders by size and
+  ticks from the best price (schedule at polymarket.us/rewards, not read); taker rebates 3–30%
+  by volume tier; a 70% taker rebate for API traders ran Nov 21 – Dec 31, 2026; the API taker
+  rate 0.0695 is stated through 2026-12-31.
+- Could the bot qualify? Only by resting orders, which it doesn't place (taker strategy, no
+  execution layer). The Kalshi program ends before the season. Not pursued.
+
+**Mapping re-check (final, `mapping_check.py`, 5,493 Kalshi markets of 2026).** With the
+one-way academy guard, the academy-alias guard and `MANUAL_NAMES`:
+- current rule: right 94.3%, wrong 0.87% (48), skipped 4.9%;
+- with schedule confirmation (live rule): right 92.9%, **wrong 0.25% (14)**, skipped 6.9%.
+- All 14 left are teams OE gave a new ID that day (harmless). Versus before: 22 wrong → right,
+  4 skipped → right, no right map lost. **True wrong rate: 0 of 5,493.**
+
+### Part I results (2): new model variables
+
+**H32 coach draft quality — fails the gate.** (`scripts/research/coach_draft.py`, `coach_feature.py`)
+- Draft gain = H13 post-draft p − pre-draft p for the coached team; 56,194 team-games
+  (2024-04 to 2026-12), sd 0.022. Head coach from Leaguepedia roster changes (Join/Leave,
+  Head Coach preferred; 68% of coach rows map to an OE team): 41,357 team-games, 811 coaches.
+- Persistence (2024–25): split-half r = 0.378 (p 4e-9; 220 coaches with >= 40 games; mean of
+  20 splits 0.360); sd of coach means 0.0036 vs 0.0026 from noise. **Persists as written.** But
+  coaches who changed teams (52 with >= 20 games at two teams): r = 0.10, so most of the
+  persistent part is probably the team and its players' pools, not the coach.
+- Variable: current head coach's shrunk rating (k = 60) from earlier days, blue − red
+  (32% of games nonzero). `gbm --name trcd --alt last --alt roster --extra patch --extra coachdraft`.
+- Gate, paired vs trpr, 2024–25, 11,010 series: roster lineups +0.00019 (SE 0.00018) log loss,
+  ECE 0.0212 vs 0.0210; previous lineups +0.00024, ECE equal. **Dropped.** Fearless games 3–5
+  (2025): +0.00076 (SE 0.00048), no help there either. No 2026 market look made.
+
+**H33 aging curve at the season reset — fails.** (`scripts/research/aging.py`)
+- Leaguepedia birthdates: 9,457 players; unique name match for 4,867 of 10,269 OE players (47%).
+- Off-season change in z-scored gold diff at 15 (first 10 games of Y+1 minus last 10 of Y, same
+  league), 2,467 transitions with age. Raw means by age at the reset: <= 19 +0.18, 19–21 +0.12,
+  21–23 +0.11, 23–25 +0.14, 25–27 +0.12, 27+ +0.12 (everyone who keeps a starting spot
+  improves; the age gradient is small). Centred walk-forward curve applied at the 2026 reset:
+  17 +0.063, 19 +0.016, 21 −0.009, 23 −0.011, 25 −0.001, 27 −0.005, 29 −0.024.
+- Feature: per player curve(age) fading over the first 15 games of the year, blue − red;
+  `gbm --name trag ... --extra aging`.
+- Gate: roster lineups +0.00005 (SE 0.00019), ECE 0.0213 vs 0.0210; previous +0.00014.
+  **Dropped.** Openers (roster, paired vs trprroster): 2024 +0.00014, 2025 +0.00068, 2026
+  −0.00002 (none better). The season-opener guard stays. No 2026 market look made.
+
+**H34 mechanical meta × age: skipped** (H33 failed, as pre-registered).
+
+**H36 follow-up:** `live.py` picks now log `alt_route_cost` (Kalshi: NO on the opponent's market
+at 1 − its YES bid, plus fee) next to `cost`, so the paper log measures the cheapest route.
+
+**Part I trial and look count.** Model gate trials: 2 (H32, H33). 2026 market looks in part I:
+about 15 (I1 ~5, H35 ~3, H36 2, H37 2, H38 2, longshot re-checks 1). Total about 345.
