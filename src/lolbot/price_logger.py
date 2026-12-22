@@ -50,6 +50,24 @@ POLY_STALE_AFTER = timedelta(days=2)
 MATCH_TITLE_RE = re.compile(r"^LoL:\s.+\svs\.?\s.+", re.I)
 
 
+_RULES_RE = re.compile(r"(?:wins|in) the (?P<league>.+?): (?P<a>.+?) vs\.? (?P<b>.+?) League of Legends match originally "
+                       r"scheduled for (?P<when>[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M) (?P<tz>E[DS]T)")
+_TOTAL_RE = re.compile(r"scheduled for (?P<when>[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M) (?P<tz>E[DS]T)")
+OCCURRENCE_LAG_H = 3.85  # Kalshi's occurrence_datetime is this long after the actual start (2026 median)
+
+
+def kalshi_start(m: dict) -> tuple[datetime | None, str]:
+    """(scheduled start UTC, source) of a Kalshi LoL market. The rules text states it (right to
+    within an hour on 86% of 2026 markets); occurrence_datetime is about the expected END, so it is
+    only a fallback, minus the usual lag."""
+    mm = _TOTAL_RE.search(m.get("rules_primary") or "")
+    if mm:
+        t = datetime.strptime(mm["when"], "%b %d, %Y at %I:%M %p") + timedelta(hours=4 if mm["tz"] == "EDT" else 5)
+        return t.replace(tzinfo=timezone.utc), "rules"
+    t = _parse_dt(m.get("occurrence_datetime") or m.get("expected_expiration_time"))
+    return (t - timedelta(hours=OCCURRENCE_LAG_H), "estimated") if t else (None, "none")
+
+
 def get_json(url: str, params: dict | None = None, retries: int = 2):
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
@@ -117,6 +135,7 @@ def kalshi_snapshot(ts: str) -> list[dict]:
                 params["cursor"] = cursor
             d = get_json(f"{KALSHI_API}/markets", params)
             for m in d.get("markets", []):
+                start, how = kalshi_start(m)
                 rows.append({
                     "ts": ts,
                     "venue": "kalshi",
@@ -133,7 +152,9 @@ def kalshi_snapshot(ts: str) -> list[dict]:
                     "last": _f(m.get("last_price_dollars")),
                     "volume": _f(m.get("volume_fp")),
                     "open_interest": _f(m.get("open_interest_fp")),
-                    "start_time": m.get("occurrence_datetime") or m.get("expected_expiration_time"),
+                    "start_time": start.isoformat() if start else None,
+                    "start_source": how,
+                    "occurrence": m.get("occurrence_datetime") or m.get("expected_expiration_time"),
                     "close_time": m.get("close_time"),
                     "status": m.get("status"),
                 })
@@ -299,4 +320,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from lolbot.runs import track
+    if "--dry-run" in sys.argv:
+        sys.exit(main())
+    with track("price-logger"):
+        sys.exit(main())

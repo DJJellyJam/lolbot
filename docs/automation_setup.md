@@ -150,3 +150,12 @@ user's choice). Windows power settings at that date: plugged in, wake timers on 
 itself; on battery, **wake timers off** and sleep after 3 minutes. So an unplugged sleeping laptop is not
 woken. To allow it: `powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1; powercfg /setactive SCHEME_CURRENT`
 (affects every program's wake timers, and drains the battery).
+
+### Missed runs
+
+- `python -m lolbot.runs --hours 24` lists the runs of the price logger and paper picks and every gap; the
+  daily update puts gaps in its warnings. Records: `data\status\runs.jsonl`.
+- While a task runs it asks Windows to stay awake; otherwise a woken laptop sleeps again after 2 minutes. On battery Windows can
+  still suspend it (on 2026-12-22 one step took 6 hours that way).
+- To avoid missed runs, keep the laptop plugged in. Plugged in it never sleeps by itself and closing the lid does nothing;
+  unplugged it sleeps after 3 minutes or when the lid closes, and no task can wake it.

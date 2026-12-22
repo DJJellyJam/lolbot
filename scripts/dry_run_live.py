@@ -1,0 +1,135 @@
+"""End-to-end dry run of the LIVE paths (fetch, map, guard, price, log, settle) on a past moment.
+
+The venues' raw 2026 responses are replayed through the live fetchers with the clock set back
+(unlike `live picks --simulate`, which skips the fetchers, schedule and guards). Everything is
+written to a temporary folder; nothing in data/ changes. No network.
+
+    python scripts/dry_run_live.py 2026-08-05T06:03 [--steps 2]
+"""
+import argparse, contextlib, io, json, shutil, sys, tempfile
+from pathlib import Path
+import numpy as np, pandas as pd
+import lolbot.live as L
+from lolbot.backtest import kalshi_fee
+from lolbot.evaluate import MAJOR_LEAGUES
+from lolbot.polyus import taker_fee
+
+ap = argparse.ArgumentParser(); ap.add_argument("when"); ap.add_argument("--steps", type=int, default=2)
+ap.add_argument("--force-bo2", default=None, help="team whose matches the schedule should call Bo2 (guard test)")
+a = ap.parse_args()
+NOW = [pd.Timestamp(a.when, tz="UTC")]
+MK, LP = Path("data/markets"), Path("data/leaguepedia")
+win = lambda d, c="ts": d[(d[c] > NOW[0] - pd.Timedelta(hours=1)) & (d[c] < NOW[0] + pd.Timedelta(hours=2))]
+kraw = json.loads((MK / "cache/kalshi_markets_KXLOLGAME.json").read_text(encoding="utf-8"))
+new = [m for m in kraw if m["open_time"] >= "2026-04"]  # older texts give a date only
+unread = [m["ticker"] for m in new if L.kalshi_start(m)[1] != "rules"]
+print(f"start time readable in the rules text of {len(new) - len(unread)} of {len(new)} Kalshi markets since April; not: {unread[:4]}")
+assert len(unread) < 0.02 * len(new), "Kalshi's rules text no longer matches price_logger._TOTAL_RE"
+kq = win(pd.read_parquet(MK / "kalshi_game_minute.parquet")).sort_values("ts")
+uq = win(pd.read_parquet(MK / "polyus_prices.parquet")).sort_values("ts")
+uev = json.loads((MK / "cache/polyus/events.json").read_text(encoding="utf-8"))
+final = {m["ticker"]: m for m in kraw}
+T = lambda s: pd.Timestamp(s) if s else pd.NaT
+
+
+def last(d, key, val):
+    x = d[(d[key] == val) & (d.ts <= NOW[0])]
+    return x.iloc[-1] if len(x) else None
+
+
+def fake_get(url, params=None):
+    p = params or {}
+    if "gamma-api" in url:
+        return []
+    if url.endswith("/markets") and "kalshi" in url:
+        out = []
+        for m in kraw:
+            if not (T(m["open_time"]) <= NOW[0] < T(m["close_time"])):
+                continue
+            q = last(kq, "ticker", m["ticker"])
+            out.append({**m, "status": "active", "result": "", "yes_bid_dollars": None if q is None or np.isnan(q.bid) else f"{q.bid:.4f}",
+                        "yes_ask_dollars": None if q is None or np.isnan(q.ask) else f"{q.ask:.4f}"})
+        return {"markets": out, "cursor": ""}
+    if "kalshi" in url:
+        return {"market": final[url.rsplit("/", 1)[1]]}
+    if url.endswith("/v1/events"):
+        ev = [{**e, "markets": [{**m, "closed": False} for m in e.get("markets") or []]} for e in uev
+              if T(e["createdAt"]) <= NOW[0] and T(e.get("startTime")) > NOW[0]]
+        return {"events": ev[p.get("offset", 0):p.get("offset", 0) + 50]}
+    slug, what = url.rsplit("/", 2)[1:]
+    if what == "bbo":
+        q = last(uq, "market", slug)
+        return {"marketData": {} if q is None else {"bestAsk": {"value": f"{q.yes_ask:.4f}"}, "bestBid": {"value": f"{1 - q.no_ask:.4f}"}}}
+    for k in ("settlement", "settlement_bo2"):
+        f = MK / f"cache/polyus/{k}/{slug}.json"
+        if f.exists():
+            return json.loads(f.read_text(encoding="utf-8"))
+    raise RuntimeError("no settlement cached for " + slug)
+
+
+tmp = Path(tempfile.mkdtemp(prefix="lolbot_dry_"))
+(tmp / "data").mkdir(); shutil.copytree(LP, tmp / "data/leaguepedia"); (tmp / "paper").mkdir()
+shutil.copy("data/paper/strategy.json", tmp / "paper/strategy.json")
+sc = pd.read_parquet(LP / "schedule.parquet"); sc["start"] = pd.to_datetime(sc.start, utc=True)
+sc = sc[(sc.start >= NOW[0].floor("D") - pd.Timedelta(days=4)) & (sc.start < NOW[0].floor("D") + pd.Timedelta(days=4))].copy()
+sc.loc[sc.start > NOW[0] - pd.Timedelta(hours=3), ["Winner", "Team1Score", "Team2Score"]] = None  # not played yet
+if a.force_bo2:
+    sc.loc[(sc.Team1 == a.force_bo2) | (sc.Team2 == a.force_bo2), "BestOf"] = "2"
+sc.to_parquet(tmp / "data/leaguepedia/schedule_recent.parquet", index=False)
+L.ROOT, L.PAPER, L._get, L._clock = tmp, tmp / "paper", fake_get, lambda: NOW[0]
+bad = 0
+
+
+def check(name, ok, info=""):
+    global bad
+    bad += not ok
+    print(f"  {'ok  ' if ok else 'FAIL'} {name} {info}")
+
+
+res = None
+for i in range(a.steps):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r = L.picks(0.5, 48, 100.0)
+    print(f"\n== {NOW[0]:%Y-%m-%d %H:%M} ==")
+    print("\n".join(x for x in buf.getvalue().splitlines() if ":" in x and "2026-" not in x[60:]))
+    res = r if res is None else res
+    NOW[0] += pd.Timedelta(minutes=10)
+r = res
+print("\nrows by venue:", r.venue.value_counts().to_dict(), "| guards:", {g: int(r[g].sum()) for g in ("opener", "reg_bo5", "busy_team", "stale_team", "bo2", "unconfirmed", "major")})
+p = r[r.pick]
+print(p[["venue", "team", "vs", "league", "best_of", "lead_h", "p_model", "market_mid", "yes_cost", "alt_route_cost", "route", "cost", "edge", "stake"]].to_string())
+k, u = r[r.venue == "kalshi"], r[r.venue == "polyus"]
+check("markets from both venues", len(k) and len(u), f"kalshi {len(k)}, polyus {len(u)}")
+check("Kalshi fee and cost", np.allclose(k.yes_cost, k.ask + kalshi_fee(k.ask.to_numpy()), atol=1e-3))
+f = u[u.outcome_index == 0]
+check("Polymarket US fee and cost, YES", np.allclose(f.yes_cost, f.ask + taker_fee(f.ask), atol=2e-3))
+f = u[u.outcome_index == 1]
+check("Polymarket US fee and cost, NO", np.allclose(f.yes_cost, 1 - f.bid + taker_fee(1 - f.bid), atol=2e-3))
+check("entry is the cheaper route", bool((k.cost <= k[["yes_cost", "alt_route_cost"]].min(axis=1) + 1e-3).all()), f"{int((k.route != 'direct').sum())} of {len(k)} rows via NO on the opponent")
+if a.force_bo2:
+    f = r[(r.team == a.force_bo2) | (r.vs == a.force_bo2)]
+    check("Bo2 guard blocks a forced Bo2", len(f) and bool(f.bo2.all()) and not f.pick.any(), f"{len(f)} rows, edges up to {f.edge.max():.3f}")
+g = p[["opener", "reg_bo5", "busy_team", "stale_team", "bo2", "unconfirmed", "major"]].any(axis=1)
+check("no pick breaks a guard", not g.any())
+check("half stake beyond 24 h", np.allclose(p.stake, ((0.125 * p.edge / (1 - p.yes_cost)).clip(0, .025) * np.where(p.lead_h > 24, 50, 100)), atol=0.02), f"{int((p.lead_h > 24).sum())} early picks")
+z = k.dropna(subset=["p_model"])  # a Bo2 has no two-way probability
+z = z.merge(z, left_on=["event", "team"], right_on=["event", "vs"])
+check("team probabilities sum to 1", len(z) and np.allclose(z.p_model_x + z.p_model_y, 1, atol=1e-3))
+lr = pd.read_parquet("data/processed/live_replay_preds.parquet"); mt = pd.read_parquet(MK / "matched.parquet")
+mt = mt[(mt.venue == "kalshi") & mt.series_id.notna()].drop_duplicates("market").set_index("market")
+j = k.assign(sid=k.market.map(mt.series_id), key=k.market.map(mt.oe_team_key)).merge(lr, left_on="sid", right_on="series_id")
+d = (j.p_model - np.where(j.key == j.team_a, j.p_series_a, 1 - j.p_series_a)).abs()
+if len(d) and d.max() > 0.1:
+    print("  largest differences:"); print(j.assign(diff=d)[["team", "vs", "league", "best_of", "lead_h", "p_model", "diff", "sid", "start"]].sort_values("diff").tail(4).to_string())
+check("model agrees with the archived live predictions", len(d) == 0 or d.median() < 0.03, f"median difference {d.median():.3f}, max {d.max():.3f}, n {len(d)}" if len(d) else "none to compare")
+lines = lambda n: [json.loads(x) for x in (tmp / "paper" / n).read_text(encoding="utf-8").splitlines()] if (tmp / "paper" / n).exists() else []
+pk = lines("picks.jsonl"); keys = [(x["venue"], x["event"]) for x in pk]
+check("one pick per venue and series over repeated runs", len(keys) == len(set(keys)), f"{len(keys)} logged")
+L.settle(); s = lines("settled.jsonl")
+check("every pick settles", len(s) == len(pk), f"{len(s)} of {len(pk)}")
+won = {m: (final[m]["result"] == "yes") for m in final}
+check("settled result matches the venue", all(bool(x["won"]) == won[x["market"]] for x in s if x["venue"] == "kalshi" and not x["void"]))
+shutil.rmtree(tmp)
+print("\nDRY RUN", "PASSED" if not bad else f"FAILED ({bad} checks)")
+sys.exit(1 if bad else 0)

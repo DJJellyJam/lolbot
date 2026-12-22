@@ -1,7 +1,7 @@
 # lolbot: 2027 paper strategy (written before the season)
 
-**Written:** 2026-12-22, after part F. **Frozen from:** 2027-01-15. After that date nothing
-below changes without telling the user first, and every change is dated in this file and in
+**Written:** 2026-12-22, after part F; final text for the freeze 2026-12-22 (part K). **Frozen from:**
+2027-01-15. After that date nothing below changes without the user's OK, and every change is dated in this file and in
 `docs/research_log.md`. The frozen version keeps running as the reference track even if a
 variant is added.
 
@@ -15,11 +15,12 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 | | Kalshi (primary) | Polymarket US (second track) |
 |---|---|---|
 | Market | `KXLOLGAME` series winner | LoL series winner (`esports_match_winner` / `moneyline`) |
-| Price paid | ask + Kalshi taker fee ceil(0.07·p·(1−p)) | ask + taker fee 0.11·p·(1−p) (app rate, conservative; the API rate 0.0695 is recorded too) |
+| Price paid | the cheaper of two routes to the same outcome, each with the Kalshi taker fee ceil(0.07·p·(1−p)): YES on the team at its ask, or NO on the opponent's market at 1 − that market's YES bid | ask + taker fee 0.11·p·(1−p) (app rate, conservative; the API rate 0.0695 is recorded too) |
 | Probability | blend of market mid and model, on logits: 0.710·mid + 0.363·model | 0.736·mid + 0.328·model |
 | Scope | minor leagues only (not in `evaluate.MAJOR_LEAGUES`) | same |
-| Minimum edge | 6¢ after the fee | same |
-| Price limits | all-in cost between 2¢ and 98¢ | same, and a bid–ask spread of 15¢ or less |
+| Minimum edge | 6¢ after the fee, **measured on the YES cost**; the cheaper route only lowers the booked price, it never creates a pick | 6¢ after the fee |
+| Price limits | all-in cost between 2¢ and 98¢, bid–ask spread of 15¢ or less | same |
+| Settlement | $1 / $0; a voided match at the venue's settlement value | same |
 | Sides | the YES side of each team's market | both sides (YES ask or NO ask) |
 
 - **Model:** `trpr` (live training on all games before the run), calibrated with the
@@ -51,7 +52,9 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 1. **Freshness:** either team played after the last game in the model's data (OE plus
    Leaguepedia stand-in rows).
 2. **Season opener:** the match's league started its 2027 season less than 4 weeks ago.
-   Most of January is therefore logged, not picked.
+   **No picks are possible in January:** in 2024–2026 no minor-league match in January was past this
+   guard; the first ones were on February 12, 8 and 6. January rows are logged for section 5a's
+   all-series measures.
 3. **Regular-season Bo5** (H23): Bo5 outside playoffs is never picked.
 4. **Team mapping:** a market whose teams don't map to one unambiguous OE team pair is
    skipped. Since part H the pair must also be **confirmed by the Leaguepedia schedule**: the
@@ -66,6 +69,9 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
    teams trip the freshness guard.
 6. **Busy team (H27):** either team has another match on the Leaguepedia schedule before
    this one. The prediction would be out of date by the start.
+7. **Bo2** (part K): never picked. The model prices too many draws in true Bo2 leagues (34.9% vs 29.3%
+   actual) and there are too few listed Bo2 series to fix and test it. Greek HLL regular splits were Bo2 in
+   2026 (and six Rift Legends matches). Three-way (win/draw/win) Polymarket US markets are skipped as well.
 
 ## 3. What is not in the strategy (tested and not adopted)
 
@@ -167,10 +173,11 @@ is a check that the logging works, not a verdict.) Per venue, season to date:
   +3c CLV the CLV bar passes 79% of the time at 150 bets; with a true +10% ROI the ROI bar passes only 43%.
 - Four reviews raise all of these somewhat. The thresholds are not changed during the season.
 
-## 5b. Execution notes (no rule change)
+## 5b. Execution notes
 
-- Kalshi picks log `alt_route_cost` (NO on the opponent's market) next to the YES cost; the
-  cheaper route saved 0.55¢ per bet in the backtest (H36).
+- **Cheapest route (rule since part K, by the user):** `cost` is the cheaper route, `yes_cost` the YES
+  price the signal used, `route` / `route_market` say which was booked. It saved 0.55¢ per bet in the
+  backtest (H36). The backtest figures in section 1 use the YES cost. Stakes are sized on the YES cost.
 - Kalshi's fee for an account opened on Kalshi itself is not rounded to the cent (fee-rounding doc:
   $0.000001 on the fee, $0.0001 on the balance), about 0.4¢ per contract less than the bound used
   here. The picks keep the conservative bound, since a lower fee would make more signals fire.
@@ -192,7 +199,20 @@ below now applies.
   written to `data/paper/considered.jsonl` on each hour's first run.
 - Any real-money discussion waits for the "scale up" conditions of section 5a.
 
+## Freeze (2027-01-15)
+
+On that day: no open change above, `python scripts/dry_run_live.py 2026-08-05T06:03` passes, commit, and
+`git tag strategy-2027-frozen`. The tag covers this file and `live.py`; `data/paper/strategy.json` holds
+the blend weights quoted in section 1. Retraining on new games continues, as described there.
+Bug fixes that make the code do what this file says are allowed and are dated below; anything that
+changes which matches are picked, at what price or stake, needs the user's OK.
+
 ## Change log
+
+- 2026-12-22: part K, on the user's instruction: cheapest route is part of the rule (section 1), Bo2 guard (guard 7),
+  final text for the freeze. Bugs fixed in the live code (it did not do what this file says): Kalshi start times
+  could not be read, so every Kalshi market would have been skipped; the schedule look-up crashed; Kalshi's 15¢ spread
+  limit, used in the backtest, was missing.
 
 - 2026-12-22: written (part F). Frozen from 2027-01-15.
 - 2026-12-22: hourly picks task registered (section 4); first pick per market kept.

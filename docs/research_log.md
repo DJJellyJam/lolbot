@@ -1843,3 +1843,37 @@ the cent" was itself too high for a direct member. `kalshi_fee(p, contracts=None
 
 **J6 follow-up (2026-12-22):** the user approved the four names; they are in `live.MANUAL_NAMES`.
 Re-checked with the live table itself: 5,298 right (96.5%), 14 wrong (unchanged, harmless), 181 skipped (3.3%).
+
+## Part K (2026-12-22): readiness for January
+
+No new look at 2026 betting results: the dry runs replay a few archived moments only to check the code. Look count stays about 360.
+
+**K1 dry run.** No venue had an open LoL match market on 2026-12-22 (Kalshi 0, Polymarket US 0; 209 futures/props on
+Polymarket). So `scripts/dry_run_live.py` replays the venues' raw 2026 responses through the real live code (fetch,
+map, guards, price, log, settle) with the clock set back. Two moments pass every check (2026-08-05 and 2026-07-21, 06:03 UTC):
+fees, YES/NO sides, cheapest route, half stake, no guard broken, one pick per series, settlement. Model probabilities differ
+from the archived live predictions by 0.008 (median); the largest gap (0.34, Gen.G–Hanwha Life) is the archive's earlier
+snapshot, taken when both teams' last lineup was their reserves. The price logger and its depth were checked on open Kalshi
+Dota 2 markets, and the Polymarket US price and book formats on an open UFC future. **Not tested:** a real open LoL match market.
+
+Bugs found and fixed:
+- Kalshi's rules text says "wins the ...", the code looked for "in the ...": 0 of 5,942 start times were readable, so live picks
+  would have dropped every Kalshi market without a message. Now read on all 15,832 winner, map and total markets opened since April;
+  unreadable ones print a warning.
+- `playoff_flags` and `schedule_best_of` crashed (`window_h` undefined) on the first market found in the schedule.
+- The price logger used Kalshi's `occurrence_datetime` as the start; it is about 3.85 h after the actual start (median).
+  Rows now carry the start from the rules text, plus `start_source` and `occurrence`.
+- Invisible characters in market names; the 15c spread limit on Kalshi; void settlements (73 of 5,942 Kalshi markets settled
+  between 0 and 1) stayed open for ever; the schedule covered only 3 days, less than 48 h plus a stale refresh.
+
+**K1 missed runs.** `lolbot.runs` records every run, keeps the laptop awake while a task works, and the daily check lists gaps.
+
+**K1 2027 OE file.** Simulated: before it exists the 2026 download still works and 2027 is only a warning; once it appears, under the
+usual or a slightly different name, it is saved next to 2026 and both years load. From February only 2027 is downloaded.
+
+**K1 schedules (2026-12-22).** Leaguepedia has matches for LEC Winter (41, from January 15) and CBLOL Cup (31, from January 23);
+every team maps (only "TBD" slots don't). LCK Cup, LPL and LCS Lock-In matches are not posted yet: re-run then.
+
+**K1 Bo2: excluded** from picks (strategy guard 7).
+
+**K2.** `docs/strategy_2027.md` holds the final text for the 2027-01-15 freeze.

@@ -42,6 +42,22 @@ ENTRY_RE = re.compile(
 )
 
 
+def canonical(year: int) -> str:
+    return f"{year}_LoL_esports_match_data_from_OraclesElixir.csv"
+
+
+def find_year(names, year: int) -> str | None:
+    """The folder's file for `year`: the usual name, else the one CSV that starts with the year and
+    says match data (OE starts a new file each January; its spelling may differ)."""
+    names = list(names)
+    if canonical(year) in names:
+        return canonical(year)
+    c = [n for n in names if re.match(rf"{year}\D", n) and re.search(r"match.?data", n, re.I) and n.lower().endswith(".csv")]
+    if len(c) > 1:
+        print(f"{year}: several candidate files, none used: {c}", file=sys.stderr)
+    return c[0] if len(c) == 1 else None
+
+
 def list_files() -> dict[str, str]:
     """Return {filename: drive_file_id} for the public OE folder."""
     req = urllib.request.Request(FOLDER_URL, headers=UA)
@@ -107,8 +123,8 @@ def via_api(years: list[int]) -> list[int]:
         return years
     left = []
     for year in years:
-        name = f"{year}_LoL_esports_match_data_from_OraclesElixir.csv"
-        f, dest = files.get(name), OUT_DIR / name
+        name = canonical(year)  # always saved under the usual name: lolbot.data reads that pattern
+        f, dest = files.get(find_year(files, year)), OUT_DIR / name
         if not f:
             print(f"{year}: not in the folder (API)", file=sys.stderr)
             left.append(year)
@@ -156,14 +172,14 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = 0
     for year in args.years:
-        name = f"{year}_LoL_esports_match_data_from_OraclesElixir.csv"
-        if name not in files:
+        name, found = canonical(year), find_year(files, year)
+        if found is None:
             print(f"{year}: not found in folder", file=sys.stderr)
             failed += 1
             continue
         print(f"{year}: downloading {name}")
         try:
-            n = download(files[name], OUT_DIR / name)
+            n = download(files[found], OUT_DIR / name)
             print(f"{year}: saved {n / 1e6:.1f} MB -> {OUT_DIR / name}")
         except Exception as e:  # keep going with other years
             print(f"{year}: FAILED: {e}", file=sys.stderr)

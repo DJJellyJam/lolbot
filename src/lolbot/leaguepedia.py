@@ -199,7 +199,7 @@ def main(argv=None) -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     if a.what == "recent":  # daily: last few days of results + next days of schedule
         now = pd.Timestamp.now(tz="UTC")
-        df = schedule((now - pd.Timedelta(days=4)).strftime("%Y-%m-%d"), (now + pd.Timedelta(days=3)).strftime("%Y-%m-%d"))
+        df = schedule((now - pd.Timedelta(days=4)).strftime("%Y-%m-%d"), (now + pd.Timedelta(days=4)).strftime("%Y-%m-%d"))
         df.to_parquet(OUT / "schedule_recent.parquet", index=False)
         print(f"recent schedule: {len(df):,} matches, {df['Winner'].notna().sum() if len(df) else 0} with results")
         return 0

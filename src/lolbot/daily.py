@@ -159,6 +159,13 @@ def freshness() -> list[dict]:
                     "ok": a is not None and a <= PRICES_STALE_H, "level": "error",
                     "note": "" if a is not None and a <= PRICES_STALE_H else
                     "price logger not writing: check Task Scheduler task lolbot-price-logger and logs/price_logger.log"})
+    from lolbot.runs import missed
+    for task, m in missed(24).items():
+        if m["expected"]:
+            g = sum(x["minutes"] for x in m["gaps"])
+            out.append({"check": f"runs of {task}, last 24 h", "value": f"{m['done']} of about {m['expected']}, {m['failed']} failed",
+                        "ok": not m["gaps"] and not m["failed"], "level": "warn",
+                        "note": f"{g} min without a run in {len(m['gaps'])} gaps (`python -m lolbot.runs`); keep the laptop plugged in" if m["gaps"] else ""})
     return out
 
 
@@ -216,4 +223,8 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from lolbot.runs import track
+    if "--checks" in sys.argv:
+        sys.exit(main())
+    with track("daily-update"):
+        sys.exit(main())

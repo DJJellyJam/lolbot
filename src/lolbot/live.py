@@ -64,7 +64,7 @@ def is_playoff_stage(tournament: str | None, match_id: str | None) -> bool:
     return bool(_PLAYOFF_RE.search(text))
 
 
-def playoff_flags(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list[bool]:
+def playoff_flags(mk: pd.DataFrame, idx: dict, now: pd.Timestamp, window_h: float = 12) -> list[bool]:
     """Per market row: playoff stage named in the market's league text, else the Leaguepedia
     schedule (data/leaguepedia/schedule_recent.parquet) row for the same team pair within 12h."""
     sched = {}
@@ -87,7 +87,7 @@ def playoff_flags(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list[bool]:
     return out
 
 
-def schedule_best_of(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list:
+def schedule_best_of(mk: pd.DataFrame, idx: dict, now: pd.Timestamp, window_h: float = 12) -> list:
     """Per market row: BestOf from the Leaguepedia schedule row for the same team pair within
     12 h, else None. Kalshi and Polymarket US titles do not state the best-of."""
     sched = {}
@@ -396,6 +396,11 @@ def write_strategy(rows_file: str = f"backtest_rows_{CALIB_SOURCE}.parquet", min
 
 # ----------------------------------------------------------------------------- markets
 
+def _clock() -> pd.Timestamp:
+    """The current time; a separate function so the dry run (scripts/dry_run_live.py) can set it."""
+    return pd.Timestamp.now(tz="UTC")
+
+
 def _get(url, params=None):
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
@@ -403,8 +408,7 @@ def _get(url, params=None):
         return json.load(r)
 
 
-_RULES_RE = re.compile(r"in the (?P<league>.+?): (?P<a>.+?) vs\.? (?P<b>.+?) League of Legends match originally "
-                       r"scheduled for (?P<when>[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M) (?P<tz>E[DS]T)")
+from lolbot.price_logger import _RULES_RE, kalshi_start  # noqa: E402
 
 
 def open_kalshi() -> pd.DataFrame:
@@ -416,11 +420,7 @@ def open_kalshi() -> pd.DataFrame:
         d = _get("https://api.elections.kalshi.com/trade-api/v2/markets", p)
         for m in d.get("markets", []):
             mm = _RULES_RE.search(m.get("rules_primary") or "")
-            start = None
-            if mm:
-                local = datetime.strptime(mm["when"], "%b %d, %Y at %I:%M %p")
-                start = pd.Timestamp(local) + pd.Timedelta(hours=4 if mm["tz"] == "EDT" else 5)
-                start = start.tz_localize("UTC")
+            start = kalshi_start(m)[0]
             rows.append({"venue": "kalshi", "market": m["ticker"], "event": m["event_ticker"],
                          "team": m.get("yes_sub_title"), "league_text": mm["league"] if mm else None,
                          "start": start, "bid": float(m.get("yes_bid_dollars") or 0),
@@ -538,7 +538,7 @@ MANUAL_NAMES = {
 
 
 def _mname(name: str) -> str:
-    n = norm(name)
+    n = norm(re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", name))  # invisible characters in some market names
     return MANUAL_NAMES.get(n, n)
 
 
@@ -620,7 +620,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
           include_openers: bool = False, simulate: str | None = None) -> pd.DataFrame:
     from lolbot.backtest import kalshi_fee
     from lolbot.evaluate import MAJOR_LEAGUES
-    now = pd.Timestamp(simulate, tz="UTC") if simulate else pd.Timestamp.now(tz="UTC")
+    now = pd.Timestamp(simulate, tz="UTC") if simulate else _clock()
     if simulate:
         log = False  # a past-day simulation never writes to the paper log
     sf = PAPER / "strategy.json"
@@ -631,8 +631,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     games = pd.read_parquet(PROC / "games.parquet")
     tg = pd.read_parquet(PROC / "team_games.parquet")
     pg = pd.read_parquet(PROC / "player_games.parquet")
-    if simulate:
-        games, tg, pg = games[games["date"] < now], tg[tg["date"] < now], pg[pg["date"] < now]
+    games, tg, pg = games[games["date"] < now], tg[tg["date"] < now], pg[pg["date"] < now]
     stale_d = (now - games["date"].max()).total_seconds() / 86400
     if stale_d > 2:
         print(f"WARNING: Oracle's Elixir data ends {games['date'].max():%Y-%m-%d} ({stale_d:.0f} days ago). "
@@ -649,6 +648,10 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     print(f"open match markets: {len(mk)}")
     if mk.empty:
         return mk
+    mk["start"] = pd.to_datetime(mk["start"], utc=True, errors="coerce")
+    if mk["start"].isna().any():
+        print(f"WARNING: {int(mk['start'].isna().sum())} markets without a readable start time (skipped): "
+              f"{mk.loc[mk['start'].isna(), 'market'].head(5).tolist()}")
     lead_h = (mk["start"] - now).dt.total_seconds() / 3600
     mk = mk[(lead_h >= min_lead) & (lead_h <= max_lead)].copy()
     print(f"starting in {min_lead}-{max_lead}h: {len(mk)}")
@@ -673,6 +676,10 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # (Kalshi 6h 2026: 0.607 vs 0.566, 247 series) and a stage-specific calibration failed the
     # gate. Logged but never picked until a fix passes.
     mk["reg_bo5"] = (mk["best_of"] == 5) & ~mk["playoffs"].astype(bool)
+    # Bo2 guard (2026-12-22): the series-shape model prices too many draws in true Bo2 leagues
+    # (34.9% vs 29.3%), and a draw settles at $0.50 on the winner markets. Logged, never picked.
+    # The schedule states every match's best-of; without a row the series is unconfirmed anyway.
+    mk["bo2"] = [2 in (a, b) for a, b in zip(mk["best_of"], lp_bo)]  # title or schedule says Bo2
     # League of the series (2026-12-22): the Leaguepedia tournament for this pair, else the
     # team's home league (last non-event OE league). Before, the team's last OE league was used,
     # which labels a January LCK match "DCGI" when the team's last game was that invitational.
@@ -737,9 +744,11 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     mk["opener"] = [(lg not in first_this_year.index) or (now - first_this_year[lg] < pd.Timedelta(days=28))
                     for lg in mk["league"]]
     L = lambda p: np.log(np.clip(p, 1e-3, 1 - 1e-3) / (1 - np.clip(p, 1e-3, 1 - 1e-3)))
-    # H36 (execution note, logging only): on Kalshi the same outcome can also be bought as NO
-    # on the opponent's market, at 1 - that market's YES bid. Logged per pick as alt_route_cost.
-    k_bid = {(e, t): b for v, e, t, b in zip(mk["venue"], mk["event"], mk["team"], mk["bid"]) if v == "kalshi"}
+    # Cheapest route (H36; in the primary strategy by the user's decision, 2026-12-22): on Kalshi the
+    # same outcome can also be bought as NO on the opponent's market, at 1 - that market's YES bid.
+    # The signal and stake use the YES cost; the entry is booked at the cheaper of the two.
+    k_bid = {(e, t): (b, m) for v, e, t, b, m in zip(mk["venue"], mk["event"], mk["team"], mk["bid"], mk["market"])
+             if v == "kalshi" and pd.notna(b) and 0 < b < 1}
     out = []
     for r in mk.itertuples(index=False):
         s = strat.get(r.venue)
@@ -748,6 +757,8 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
         mid = (r.bid + r.ask) / 2 if r.venue in ("kalshi", "polyus") else (getattr(r, "p_mkt", np.nan))
         p_bl = 1 / (1 + np.exp(-(s["w_market"] * L(mid) + s["w_model"] * L(r.p_model))))
         if r.venue == "kalshi":
+            if not (0 < r.ask < 1 and r.ask - r.bid <= 0.15):  # same usable-quote rule as the backtest
+                continue
             sides = [(r.team, p_bl, r.ask + float(kalshi_fee(np.array([r.ask]))[0]))]
         elif r.venue == "polyus":
             from lolbot.polyus import taker_fee
@@ -763,7 +774,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
             pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98
                         and (include_openers or not r.opener) and not r.stale_team and not r.reg_bo5
-                        and not r.busy_team and not r.unconfirmed)
+                        and not r.busy_team and not r.unconfirmed and not r.bo2)
             # Eighth Kelly, cap 2.5% (halved 2026-12-22: H30, entry timing on Kalshi Jan-Jun, failed;
             # docs/strategy_2027.md section 6).
             frac = min(0.025, max(0.0, 0.125 * edge / (1 - cost))) if pick else 0.0
@@ -771,19 +782,25 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             lead = (r.start - now).total_seconds() / 3600
             if lead > 24:
                 frac *= 0.5
+            alt, alt_market = None, None
+            if r.venue == "kalshi" and (r.event, r.opponent) in k_bid:
+                ob, alt_market = k_bid[(r.event, r.opponent)]
+                alt = 1 - ob + float(kalshi_fee(np.array([1 - ob]))[0])
+            use_alt = alt is not None and alt < cost - 1e-9
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
                         "event": r.event, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
                         "start": r.start.isoformat(), "p_model": round(float(r.p_model if team == r.team else 1 - r.p_model), 4),
                         "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
-                        "cost": round(float(cost), 4), "edge": round(float(edge), 4), "pick": pick,
+                        "cost": round(float(alt if use_alt else cost), 4), "yes_cost": round(float(cost), 4),
+                        "route": "no_opponent" if use_alt else "direct",
+                        "route_market": alt_market if use_alt else r.market, "best_of": int(r.best_of),
+                        "bid": round(float(r.bid), 4), "ask": round(float(r.ask), 4), "edge": round(float(edge), 4), "pick": pick,
                         "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
-                        "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team), "unconfirmed": bool(r.unconfirmed),
+                        "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team), "stale_team": bool(r.stale_team), "bo2": bool(r.bo2),
+                        "major": r.league in MAJOR_LEAGUES, "unconfirmed": bool(r.unconfirmed),
                         "lead_h": round(float((r.start - now).total_seconds() / 3600), 2),
-                        "alt_route_cost": (round(float((1 - k_bid[(r.event, r.opponent)])
-                                                       + kalshi_fee(np.array([1 - k_bid[(r.event, r.opponent)]]))[0]), 4)
-                                           if r.venue == "kalshi" and (r.event, r.opponent) in k_bid
-                                           and 0 < k_bid[(r.event, r.opponent)] < 1 else None),
+                        "alt_route_cost": None if alt is None else round(alt, 4),
                         "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
     res = pd.DataFrame(out)
     if res.empty:
@@ -836,9 +853,11 @@ def settle() -> None:
                 m = _get(f"https://api.elections.kalshi.com/trade-api/v2/markets/{p['market']}")["market"]
                 if m.get("result") in ("yes", "no"):
                     won = 1.0 if m["result"] == "yes" else 0.0
+                elif m.get("result") == "scalar" and m.get("settlement_value_dollars") not in (None, ""):
+                    won = float(m["settlement_value_dollars"])  # voided or drawn: fair-price settlement
             elif p["venue"] == "polyus":
                 st = _get(f"https://gateway.polymarket.us/v1/markets/{p['market']}/settlement").get("settlement")
-                if st in (0, 1, 0.0, 1.0):
+                if st is not None and 0 <= float(st) <= 1:  # between 0 and 1 = void or draw
                     won = float(st) if p["outcome_index"] == 0 else 1.0 - float(st)
             else:
                 m = _get(f"https://gamma-api.polymarket.com/markets/{p['market']}")
@@ -849,7 +868,7 @@ def settle() -> None:
         except Exception as e:
             print(f"  {p['market']}: {e}")
         if won is not None:
-            new.append({**p, "won": won, "pnl_per_contract": won - p["cost"]})
+            new.append({**p, "won": won, "void": won not in (0.0, 1.0), "pnl_per_contract": won - p["cost"]})
     if new:
         with open(done_f, "a", encoding="utf-8") as fh:
             for d in new:
@@ -891,4 +910,8 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    from lolbot.runs import track
+    if sys.argv[1:2] == ["picks"] and "--simulate" not in sys.argv:
+        with track("paper-picks"):
+            sys.exit(main())
     sys.exit(main())
