@@ -496,4 +496,4 @@ At 6 hours the model alone is less accurate than the market in every quarter; th
 - **Scheduled tasks:** `lolbot-daily-update` (07:30 and 19:30, from 2026-12-22), `lolbot-price-logger` (every 10 minutes from 2027-01-02) and `lolbot-paper-picks` (every 10 minutes from 2027-01-02). All need Windows signed in.
 - **Sign-ins:** Google Drive (tested: download through a copy, copy deleted, nothing left in Drive) and Leaguepedia, both set up by the user.
 - **Downloads:** all complete, including Polymarket US history, the 2026 Leaguepedia scoreboards and Kalshi 1-minute KXLOLGAME candles.
-- **Running:** nothing. The Kalshi 1-minute data now covers all 2026 markets (5,497). H30 and H31 are done.
+- **Running:** the full mapping re-check (5,493 Kalshi markets) with the new academy guards and rename table, to confirm nothing else got worse; the two fixed cases are verified individually. The Kalshi 1-minute data now covers all 2026 markets (5,497). H30 and H31 are done.
