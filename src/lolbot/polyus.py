@@ -15,7 +15,7 @@ users below $10k monthly volume (0.0695 for API takers). Makers pay none.
 
 Outputs (data/markets/):
   polyus_markets.parquet  one row per match-winner market
-  polyus_prices.parquet   market, ts, yes_ask, no_ask (UTC)
+  polyus_prices.parquet   market, ts, yes_ask, no_ask (UTC; ts = end of the source minute)
 
 Usage:
     python -m lolbot.polyus fetch     # events + settlements + price windows (cached, resumable)
@@ -158,7 +158,10 @@ def build() -> None:
         for h in json.loads(p.read_text(encoding="utf-8")).get("history", []):
             rows.append((slug, h.get("timestamp"), h.get("longPrice"), h.get("shortPrice")))
     pr = pd.DataFrame(rows, columns=["market", "ts", "yes_ask", "no_ask"]).dropna()
-    pr["ts"] = pd.to_datetime(pr["ts"], unit="s", utc=True)
+    # A point stamped s shows the quote at the END of the minute [s, s+60): its changes line up
+    # with Kalshi 1-minute candles stamped (at their end) s+60 (corr 0.61 vs 0.16 at s; part H,
+    # 2026-12-22). Store the time the quote was actually standing, so no backtest sees it early.
+    pr["ts"] = pd.to_datetime(pr["ts"], unit="s", utc=True) + pd.Timedelta(seconds=60)
     pr = pr.drop_duplicates(["market", "ts"]).sort_values(["market", "ts"])
     pr.to_parquet(MK / "polyus_prices.parquet", index=False)
     sp = pr["yes_ask"] + pr["no_ask"] - 1

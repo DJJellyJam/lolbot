@@ -1277,3 +1277,35 @@ Same paired setup as H22 (Aug–Sep 2026, 1,016 series, OE 3 days stale, names f
 - The gain is from competitions the learned map missed (LCK CL, LIT, EBL, Rift Legends,
   KeSPA Cup, WSCI...). Still skipped as not covered: shows, cups and lower divisions OE never
   has (1,118 games).
+
+## Part H (2026-12-22): is entry timing real? Checks written BEFORE running them
+
+**Found while preparing (before any part H result):** Polymarket US price-history points are
+stamped at the START of their minute but show the quote at its END. Their changes line up
+with Kalshi 1-minute candles (end-stamped) one minute later (corr 0.61 vs 0.16 at the same
+stamp, 388 series). So every Polymarket US backtest so far (parts D–G) used quotes up to one
+minute early. Fixed in `polyus.build` (ts + 60 s, the time the quote was standing); the old
+file is kept as `polyus_prices_startstamp.parquet`. Kalshi candles are stamped at the end of
+their minute and the backtest uses the candle's close (yes_bid / yes_ask at the stamp): a
+quote standing at a known moment. All part H runs use the fixed Polymarket US times.
+
+Checks on H27 (first edge ≥ 6c from T − 24 h, minor leagues, Jul–Oct, Kalshi fee, Polymarket US
+θ 0.0695), each reported as the share of the original +26.1% / +45.0% that survives:
+1. Fixed timestamps only (the new baseline).
+2. Live-code predictions made from data before midnight UTC of the day before the series.
+3. Schedule-only exclusion: entries allowed only after the last Leaguepedia-scheduled match of
+   either team; count entries the actual-games rule would have blocked, and their result.
+4. Latency: enter at the ask 2 minutes after the signal. 5. Slippage: entry ask + 1c.
+   6. Both. Reported with CLV: closing mid (last quote before the start) minus all-in cost,
+   and closing bid minus cost.
+Other items:
+- Gap between edge and returns: H27 bets broken down by edge (6–8, 8–12, ≥ 12c), entry price
+  (< 0.3, 0.3–0.5, 0.5–0.7, ≥ 0.7), hours before start (0.5–6, 6–12, 12–24) and league;
+  calibration on the bets taken (mean blend probability, entry mid and closing mid vs win rate).
+- Team mapping: stricter confirmation = both teams map, the pair is on the Leaguepedia schedule
+  within 6 h of the market start, and that tournament's league is the league used; else skip.
+  Error and skip rates on the same past-market check.
+- Capacity: Kalshi stake per bet = min($100, 10% of the dollar volume traded from entry to
+  start); 25% as a sensitivity. Dollars and percent. Polymarket US history has no volume.
+- Season openers: model vs market in each league's first 4 weeks of the year, 2024–26 (model
+  only where no prices exist), and an hourly-candle entry-timing run on January–March 2026.
