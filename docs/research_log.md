@@ -1041,3 +1041,55 @@ live use): teams 96.0%, players 91.7% mapped. The stand-in supplied the missing 
   unmapped teams and 8% of unmapped players. Competitions Leaguepedia names differently
   from OE are skipped as "not covered", e.g. "2026 Season World Championship". Worth fixing
   before Worlds 2027.
+
+## Part F (2026-12-21, after fourth review). Hypotheses written BEFORE testing
+
+Concern: H19 sent 80% of bets to Polymarket US, and the HM example (Kalshi 51→7c while
+Polymarket US sat at 65c) suggests the cheaper venue may be the one that has not seen the
+news yet (adverse selection). Common setup, fixed now: Jul–Oct 2026, series with prices on
+both venues, 6 h lead and the frozen rule (minor leagues, edge ≥ 6c) unless stated, Kalshi's
+verified fee, Polymarket US API taker θ 0.0695 (app θ 0.11 as a sensitivity). Mids from the
+1-minute data: Kalshi (bid+ask)/2 from KXLOLGAME candles, Polymarket US
+(yes_ask + 1 − no_ask)/2, empty books (spread > 15c) dropped, a quote carried forward at
+most 10 minutes. Nothing below is tuned on the window. Every result is a look at 2026.
+
+- **H24 Two-venue blend.** Logistic, no intercept, on logit(model), logit(Kalshi mid) and
+  logit(Polymarket US mid) at the bet time, refitted each month on earlier months (≥ 150
+  series with both prices), exactly like the single-venue blends. Compared paired, on the
+  same series, with the model+Kalshi and model+Polymarket US blends: series log loss and ECE
+  (paired se). Returns: H19 best execution with the two-venue probability used for both
+  venues' edges, vs H19 with each venue's own blend. **Pass:** log loss lower than both
+  single-venue blends, ECE not worse, and best-execution ROI not lower than H19's on the
+  same series. Only then does it go into the 2027 paper strategy.
+- **H25 Divergence filter.** At the bet time t, for the venue and team we would buy:
+  "own venue static" = that venue's mid for our team moved less than 1c from t − 60 min to
+  t; "other venue moved against" = the other venue's mid for our team fell by ≥ 3c over the
+  same hour. Bets with both are skipped (if either mid is missing, the bet is kept and
+  counted). Re-run H19 best execution with the filter. Report flagged bets and their ROI,
+  and the filtered ROI with a 90% CI. Also reported, not a rule: bets where the other venue
+  moved ≥ 3c *toward* us. **Pass:** flagged bets return less than unflagged ones and the
+  filtered ROI is higher than unfiltered. Sensitivity, not registered: N = 180 minutes.
+- **H26 Follow the leader (no model).** On the 1-minute grid from 48 h before the OE start
+  to 10 minutes before it. Trigger at minute t: one venue's mid for a team moved ≥ X = 5c
+  between t − Y and t, with Y = 10 minutes; the other venue's mid for that team moved less
+  than 1c over the same 10 minutes; both quotes at most 10 minutes old. Bet: buy the side
+  the move points to (the team if it rose, the opponent if it fell) on the lagging venue at
+  its ask one minute later (t + 1), plus taker fee, only if that all-in cost is below the
+  leading venue's mid for that side at t and between 2c and 98c. Hold to settlement. One
+  bet per series (the first trigger); all triggers reported too. Report: triggers, share of
+  series, ROI with 90% CI, by leading venue and by move size, hours before start, and the
+  lag = minutes until the lagging venue's mid closes half of the gap to the leader (capped
+  at the start). Fees per contract (Kalshi rounded up to the cent, Polymarket US θ·p·(1−p)).
+  **Pass (candidate for paper trading only):** ROI > 0 with the 90% CI above 0, at the API
+  fee. Fixed now: X 5c, Y 10 min, 1-minute delay, hold to settlement.
+
+Other part F items (not hypotheses): fix Leaguepedia tournament names that the stand-in
+skips (e.g. "2026 Season World Championship") and check every January 2027 event on the
+Leaguepedia schedule maps to an OE league; keep a running count of looks at 2026 in every
+report; write the 2027 paper strategy down before the season (`docs/strategy_2027.md`).
+
+**Look count before part F.** About 155 after part C (above). Part D's Polymarket US
+backtest added about 20 (4 leads, by month, CLV, the frozen rule at 5 thresholds, the
+both-venue split, the static-quote split, the model-free cross-venue rule). Part E added
+about 30 (the API-fee rerun at 4 leads, H19 rules on two pools plus by month and app fee,
+H20's three filters, H23's Kalshi slices). **About 205 before part F.**
