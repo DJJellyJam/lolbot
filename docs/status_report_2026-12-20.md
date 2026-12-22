@@ -12,6 +12,7 @@
 - **Where the excess sits:** bets win about 10 points more often than even the closing price implies, spread across edge sizes, prices, hours and most leagues. **The same rule in major leagues shows no excess** (Kalshi −4.4%, Polymarket US +13.9%, wins equal the close), which argues against a pipeline leak and for real mispricing in thin markets. Not proven.
 - **Capacity in dollars (Kalshi):** $100 bets capped at 10% of the volume traded after entry: +$1,653 on $9,984 over 4 months (about $410 / month, +16.6%); at a 25% cap about $540 / month. $500 bets don't scale (+2.4% at a 10% cap).
 - **Team mapping:** a new schedule confirmation (Leaguepedia must list the same pair within 6 h, in a league that fits) halves wrong maps on 5,493 Kalshi markets of 2026, from 1.35% to 0.66%, for 2.1 points more skips (7.0%). About 0.4% is truly wrong (LUA EClub and EDG Youth Team); the rest are teams OE re-registered that day, which is harmless.
+- **Next test, H30 (pre-registered):** the same conservative rule on Kalshi January–June 2026, once the 1-minute backfill finishes. Pass = ROI above 0 with the CI's lower bound above 0, and better than the fixed 6 h bet; if it fails, 2027 stakes are halved.
 - **Season-opener guard stays:** entry timing on 2026 minor-league openers lost 4.6% (24 bets), and the market beat the model by 0.07 log loss there.
 
 **What changed in the sixth update (part G; hypotheses H27 and H29 written before testing):**
@@ -486,4 +487,4 @@ At 6 hours the model alone is less accurate than the market in every quarter; th
 - **Scheduled tasks:** `lolbot-daily-update` (07:30 and 19:30, from 2026-12-22), `lolbot-price-logger` (every 10 minutes from 2027-01-02) and `lolbot-paper-picks` (every 10 minutes from 2027-01-02). All need Windows signed in.
 - **Sign-ins:** Google Drive (tested: download through a copy, copy deleted, nothing left in Drive) and Leaguepedia, both set up by the user.
 - **Downloads:** all complete, including Polymarket US history, the 2026 Leaguepedia scoreboards and Kalshi 1-minute KXLOLGAME candles.
-- **Running:** nothing. Part H finished (entry-timing checks, gap breakdown, capacity in dollars, mapping guards, openers).
+- **Running:** Kalshi 1-minute backfill for every matched 2026 market (January–June had none), for H30: the conservative entry-timing rule on Kalshi January–June, written down before the data arrived (research log). Part H itself is finished (entry-timing checks, gap breakdown, capacity in dollars, mapping confirmation, openers).
