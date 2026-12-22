@@ -142,3 +142,11 @@ Checked 2026-12-21. None of these can be used under the project's rules:
 - **Leaguepedia:** lineups appear only after games are played.
 - **LCK (Naver, lck.co.kr), LEC, LCS, LTA, LCP and the European regional leagues:** no
   public, keyless, machine-readable pre-match lineup source found.
+
+## Sleep and battery (2026-12-22)
+
+All three tasks are set to wake the laptop (`WakeToRun`) and to start and keep running on battery (the
+user's choice). Windows power settings at that date: plugged in, wake timers on and never sleeps by
+itself; on battery, **wake timers off** and sleep after 3 minutes. So an unplugged sleeping laptop is not
+woken. To allow it: `powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1; powercfg /setactive SCHEME_CURRENT`
+(affects every program's wake timers, and drains the battery).
