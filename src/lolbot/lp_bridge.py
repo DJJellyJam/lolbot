@@ -26,6 +26,7 @@ Files (data/leaguepedia/):
     python -m lolbot.lp_bridge fetch --since 2026-12-01 [--until ...]
     python -m lolbot.lp_bridge maps --before 2026-12-01
     python -m lolbot.lp_bridge rows           # games after the last OE game, not in OE
+    python -m lolbot.lp_bridge names --since 2027-01-01 --until 2027-02-01   # name check
 """
 from __future__ import annotations
 
@@ -53,6 +54,37 @@ PLAYER_FIELDS = ("GameId,Link,Name,Team,Side,Role,Champion,Kills,Deaths,Assists,
                  "DamageToChampions,VisionScore,PlayerWin,DateTime_UTC")
 ROLE = {"Top": "top", "Jungle": "jng", "Mid": "mid", "Bot": "bot", "Support": "sup"}
 MATCH_HOURS = 3
+
+# Leaguepedia tournament token -> OE league, for competitions OE covers. The learned map
+# (champion-matched games) only knows a competition once OE has published some of its games,
+# so a yearly event (Worlds, MSI, First Stand, KeSPA Cup...) was skipped in its first days
+# and its teams then tripped the live freshness guard. This fixed table (learned from all
+# 2026 games, 2026-12-21) is the fallback; the learned map wins where both exist.
+# "provisional": a 2027 page name OE has not used yet; replace once OE publishes it.
+KNOWN_LEAGUES = {
+    "lpl": "LPL", "lck": "LCK", "lec": "LEC", "lcs": "LCS", "lcp": "LCP", "pcs": "PCS", "vcs": "VCS",
+    "cblol": "CBLOL", "ljl": "LJL", "lck cl": "LCKC", "lck academy series": "LAS", "ldl": "LDL",
+    "emea masters": "EM", "arabian league": "AL", "prime league 1st division": "PRM", "lfl": "LFL",
+    "north american challengers league": "NACL", "hellenic legends league": "HLL",
+    "circuito desafiante": "CD", "road of legends": "ROL", "asia masters": "AM", "tcl": "TCL",
+    "nlc": "NLC", "les": "LES", "hitpoint 2nd division challengers": "HC", "hitpoint masters": "HM",
+    "hitpoint winter": "HW", "liga regional sur": "LRS", "liga regional norte": "LRN",
+    "lplol": "LPLOL", "nexus league": "NL", "lit": "LIT", "esports balkan league": "EBL",
+    "rift legends": "RL",
+    # international and one-off events (yearly)
+    "season world championship": "WLDs", "mid-season invitational": "MSI", "first stand": "FST",
+    "esports world cup": "EWC", "lol kespa cup": "KeSPA Cup", "demacia cup": "DCup",
+    "demacia cup global invitational": "DCGI", "world star challengers invitational": "WSCI",
+    "americas cup": "AC", "comedy central winter snowdown": "CCWS", "asian games": "ASI",
+    "circuito tormenta": "CT",
+    # provisional 2027 page names (same competition, new page title)
+    "first stand: all in": "FST", "ljl elite": "LJL",
+}
+
+
+def league_map(maps: dict) -> dict:
+    """Tournament token -> OE league: the fixed table, overridden by the learned map."""
+    return {**KNOWN_LEAGUES, **maps.get("league", {})}
 
 
 def _norm_cols(df: pd.DataFrame) -> pd.DataFrame:
@@ -309,11 +341,12 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
     mf = LP / "bridge_maps.json"
     if maps_before:
         maps = build_maps(maps_before)
-    elif mf.exists() and (pd.Timestamp.now().timestamp() - mf.stat().st_mtime) < 7 * 86400:
+    elif mf.exists() and (pd.Timestamp.now().timestamp() - mf.stat().st_mtime) < 86400:
         maps = json.loads(mf.read_text(encoding="utf-8"))
-    else:  # rebuilt weekly from every Leaguepedia game OE also has, up to `after`
+    else:  # rebuilt daily from every Leaguepedia game OE also has, up to `after`
         maps = build_maps(str(after.date()))
         mf.write_text(json.dumps(maps), encoding="utf-8")
+    maps = {**maps, "league": league_map(maps)}
     lg = lp_games()
     lg = lg[lg["DateTime_UTC"] >= after]
     # Only competitions OE covers (their tournament token was matched to an OE league);
@@ -467,9 +500,43 @@ def validate(start: str, days: int, lag: int) -> pd.DataFrame:
     return res
 
 
+def check_names(since: str, until: str) -> pd.DataFrame:
+    """Leaguepedia schedule for [since, until): does each competition map to an OE league
+    (stand-in rows are made only for those), and does each team map to an OE team (stand-in
+    maps, then the live market matcher)? Writes data/leaguepedia/schedule_check.parquet."""
+    from lolbot.leaguepedia import schedule
+    from lolbot.live import team_index, map_team
+    sc = schedule(since, until)
+    sc.to_parquet(LP / "schedule_check.parquet", index=False)
+    mf = LP / "bridge_maps.json"
+    maps = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else build_maps(since)
+    lm = league_map(maps)
+    sc["tok"] = sc["tournament"].map(_league_token)
+    sc["oe_league"] = sc["tok"].map(lm)
+    sc["provisional"] = sc["tok"].isin({"first stand: all in", "ljl elite"}) & ~sc["tok"].isin(set(maps.get("league", {})))
+    tg = pd.read_parquet(PROC / "team_games.parquet", columns=["team_key", "teamname", "date", "league"])
+    idx = team_index(tg, pd.Timestamp(since, tz="UTC"), days=365)
+    og = oe_games()
+    teams = pd.unique(pd.concat([sc["Team1"], sc["Team2"]]).dropna())
+    fb = name_fallbacks({**maps, "player": {}}, pd.DataFrame({"Team1": teams, "Team2": teams}),
+                        pd.DataFrame(columns=["Link", "Name", "Team"]), og, pd.Timestamp(since, tz="UTC"))
+    tmap = {t: fb["team"].get(t) or map_team(t, idx)[0] for t in teams}
+    sc["t1_ok"], sc["t2_ok"] = sc["Team1"].map(tmap).notna(), sc["Team2"].map(tmap).notna()
+    print(f"\nLeaguepedia schedule {since} .. {until}: {len(sc)} matches in {sc['tournament'].nunique()} tournament pages")
+    g = sc.groupby("tok").agg(matches=("MatchId", "size"), oe=("oe_league", "first"), prov=("provisional", "any"),
+                              teams_ok=("t1_ok", "mean"), first=("start", "min"), page=("tournament", "first"))
+    g["teams_ok"] = (sc.groupby("tok")[["t1_ok", "t2_ok"]].mean().mean(axis=1)).round(2)
+    pd.set_option("display.width", 250)
+    print(g.sort_values(["oe", "matches"], ascending=[True, False]).to_string())
+    cov = sc[sc["oe_league"].notna()]
+    miss = sorted(set(cov.loc[~cov["t1_ok"], "Team1"]) | set(cov.loc[~cov["t2_ok"], "Team2"]))
+    print(f"\ncovered competitions: {len(cov)} matches; teams without an OE id there ({len(miss)}): {miss}")
+    return sc
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["fetch", "maps", "rows", "validate"])
+    ap.add_argument("cmd", choices=["fetch", "maps", "rows", "validate", "names"])
     ap.add_argument("--start", default="2026-07-01")
     ap.add_argument("--days", type=int, default=21)
     ap.add_argument("--lag", type=int, default=3)
@@ -486,6 +553,8 @@ def main(argv=None) -> int:
         (LP / "bridge_maps.json").write_text(json.dumps(maps), encoding="utf-8")
     elif a.cmd == "validate":
         validate(a.start, a.days, a.lag)
+    elif a.cmd == "names":
+        check_names(a.since or "2027-01-01", a.until or "2027-02-01")
     else:
         rows()
     return 0

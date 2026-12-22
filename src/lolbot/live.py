@@ -111,6 +111,38 @@ def schedule_best_of(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list:
     return out
 
 
+# OE "leagues" that are events, not a team's home league (international, cups, invitationals).
+# A team's last OE game is often one of these (e.g. DCGI in October), so a January LCK match
+# would otherwise be labeled as that event.
+EVENT_LEAGUES = {"WLDs", "MSI", "FST", "EWC", "KeSPA Cup", "DCup", "DCGI", "WSCI", "WLRQ", "ASI", "AC",
+                 "CCWS", "IC", "EM"}
+
+
+def schedule_league(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list:
+    """Per market row: the OE league of the Leaguepedia tournament for the same team pair
+    within 12 h (lp_bridge.league_map), else None. This is the series' own league, as in the
+    backtest; the fallback (the team's home league) is used when the schedule has no row."""
+    from lolbot.lp_bridge import _league_token, league_map
+    sched = {}
+    rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
+    mf = ROOT / "data" / "leaguepedia" / "bridge_maps.json"
+    if rf.exists():
+        lm = league_map(json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {})
+        rs = pd.read_parquet(rf)
+        rs = rs[(rs["start"] > now - pd.Timedelta(days=1))]
+        for r in rs.itertuples(index=False):
+            a, b = map_team(r.Team1, idx)[0], map_team(r.Team2, idx)[0]
+            lg = lm.get(_league_token(r.tournament))
+            if a and b and lg:
+                sched.setdefault(frozenset((a, b)), []).append((r.start, lg))
+    out = []
+    for r in mk.itertuples(index=False):
+        cand = [(abs((s - r.start).total_seconds()), v) for s, v in sched.get(frozenset((r.team_key, r.opp_key)), [])
+                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= 12 * 3600]
+        out.append(min(cand)[1] if cand else None)
+    return out
+
+
 def _last_lineup(games: pd.DataFrame, team_key: str, before: pd.Timestamp) -> list:
     g = games[(games["date"] < before) & ((games["blue_key"] == team_key) | (games["red_key"] == team_key))]
     if g.empty:
@@ -471,8 +503,9 @@ def team_index(tg: pd.DataFrame, asof: pd.Timestamp, days: int = 180) -> dict:
     idx = {}
     for key, d in r.groupby("team_key"):
         d = d.sort_values("date")
+        home = d.loc[~d["league"].isin(EVENT_LEAGUES), "league"]
         idx[key] = {"names": {norm(n) for n in d["teamname"].dropna()}, "league": d["league"].iloc[-1],
-                    "last": d["date"].iloc[-1]}
+                    "home": home.iloc[-1] if len(home) else d["league"].iloc[-1], "last": d["date"].iloc[-1]}
     # Leaguepedia names for the same teams (lolbot.identity): renamed / rebranded teams
     # match market names before their first game under the new name reaches OE.
     af = ROOT / "data" / "leaguepedia" / "team_aliases.json"
@@ -607,11 +640,16 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # (Kalshi 6h 2026: 0.607 vs 0.566, 247 series) and a stage-specific calibration failed the
     # gate. Logged but never picked until a fix passes.
     mk["reg_bo5"] = (mk["best_of"] == 5) & ~mk["playoffs"].astype(bool)
+    # League of the series (2026-12-22): the Leaguepedia tournament for this pair, else the
+    # team's home league (last non-event OE league). Before, the team's last OE league was used,
+    # which labels a January LCK match "DCGI" when the team's last game was that invitational.
+    ev = schedule_league(mk, idx, now)
+    mk["league"] = [e or idx[k].get("home", idx[k]["league"]) for e, k in zip(ev, mk["team_key"])]
     mu = (mk.assign(pair=[tuple(sorted((a, b))) for a, b in zip(mk["team_key"], mk["opp_key"])])
             .sort_values("start").drop_duplicates("pair"))
     mu = pd.DataFrame({"team_a": [p[0] for p in mu["pair"]], "team_b": [p[1] for p in mu["pair"]],
                        "start": mu["start"].to_numpy(), "best_of": mu["best_of"].astype(int).to_numpy(),
-                       "league": [idx[p[0]]["league"] for p in mu["pair"]],
+                       "league": mu["league"].to_numpy(),
                        "playoffs": mu["playoffs"].astype(bool).to_numpy()})
     feats = features_for(mu, now, games, tg, pg)
     gf = pd.read_parquet(PROC / "game_features.parquet")
@@ -619,7 +657,6 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # (final_model trains on games before `now` only; calibration is fitted on 2024-25)
     pa = {(a, b): p for a, b, p in zip(pr["team_a"], pr["team_b"], pr["p_series_a"])}
     mk["p_model"] = [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])]
-    mk["league"] = [idx[k]["league"] for k in mk["team_key"]]
     # Freshness guard: one day of missing results costs +0.0076 series log loss (freshness
     # staleness test), about twice the roster-lineup gain. Skip a match if Leaguepedia shows
     # either team played after the last game in our OE data.

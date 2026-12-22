@@ -1093,3 +1093,105 @@ backtest added about 20 (4 leads, by month, CLV, the frozen rule at 5 thresholds
 both-venue split, the static-quote split, the model-free cross-venue rule). Part E added
 about 30 (the API-fee rerun at 4 leads, H19 rules on two pools plus by month and app fee,
 H20's three filters, H23's Kalshi slices). **About 205 before part F.**
+
+### H24 two-venue blend (`scripts/research/cross_venue.py`)
+1,479 series had 6 h prices on both venues; 1,231 had both 1-minute mids at the bet time;
+988 of those, Jul–Oct, were scored with blends fitted on earlier months.
+
+| Probability | Log loss | ECE | vs two-venue blend (se) |
+|---|---|---|---|
+| model alone | 0.5937 | 0.038 | +0.0327 (0.0076) |
+| Kalshi mid alone | 0.5602 | 0.018 | −0.0008 (0.0025) |
+| Polymarket US mid alone | 0.5596 | 0.025 | −0.0014 (0.0025) |
+| model + Kalshi | 0.5613 | 0.034 | +0.0003 (0.0007) |
+| model + Polymarket US | 0.5607 | 0.037 | −0.0003 (0.0004) |
+| **model + Kalshi + Polymarket US** | 0.5610 | 0.038 | — |
+| Kalshi + Polymarket US, no model | 0.5616 | 0.016 | +0.0006 (0.0024) |
+
+- Weights on logits (all data, for reading only): model 0.17, Kalshi 0.11, Polymarket US
+  0.76. With both prices present, Kalshi's price adds almost nothing to Polymarket US's.
+- Returns (best execution, same 988 series): own blends 28 bets +4.5% [−23, +33]; two-venue
+  blend 29 bets +3.5% [−24, +31]. App fee: −7.8% and −23.4% (21–22 bets).
+- **H24 fails:** not lower than the model + Polymarket US blend, ECE worse, ROI lower.
+- Noted: on series where both venues had a fresh 1-minute price at the bet time, the
+  market alone beat every blend with the model in log loss (differences within 1 se).
+
+### H25 divergence filter
+H19 replicated exactly (111 bets, +23.8% [+9.0, +40.0], 77% on Polymarket US).
+- Registered filter (our venue moved < 1c in 60 minutes while the other fell ≥ 3c for our
+  team): **0 bets flagged.** Mids were known for 68 of the 111 bets. Not registered, at 180
+  minutes: still 0. At the app fee: 0.
+- Reported only: the other venue moved ≥ 3c toward us: 4 bets +33% (9 bets +24% at 180 min).
+  Our own venue moved ≥ 3c against us: 4 bets +42% (10 bets −23% at 180 min).
+- **H25 fails** (the filter never binds). The adverse-selection pattern in the HM example
+  does not appear among the bets the model makes.
+
+**Diagnostics (not registered; about 10 more looks): where H19's edge comes from.**
+
+| H19 bets | Bets | ROI [90% CI] |
+|---|---|---|
+| both venues had a fresh 1-minute mid at the bet time | 82 | +10.1% [−8.6, +27.9] |
+| Kalshi had no usable quote (empty book or none for 10+ min) | 29 | **+65.1% [+34.1, +99.1]** |
+| on Polymarket US, quote changed < 1 h before | 26 | +49.2% |
+| on Polymarket US, changed 1–6 h before | 35 | +30.1% |
+| on Polymarket US, unchanged for 6 h or more | 24 | +4.7% |
+| on Kalshi, changed < 1 h before | 20 | +13.9% |
+
+- The extra return of best execution is not from routing to the venue that has not seen
+  the news. It is concentrated in series where **Kalshi had no usable price**, and Polymarket
+  US had a live quote. Those 29 bets carry 8.3 of the 12.1 units. With prices on both venues,
+  the edge is about +10%, the same as Kalshi alone.
+- Stale Polymarket US quotes (6 h or more unchanged) earn nothing, as in part D.
+- So the useful rule, if any, is "bet the market where only one venue is pricing it", which
+  is the 41-bet effect from part D, seen again. It rests on 29 bets and on quotes whose size
+  is unknown. Not adopted; the depth logs decide.
+
+### H26 follow the leader (`scripts/research/follow_leader.py`)
+1,295 series with 1-minute data on both venues, Jul–Oct; X 5c, Y 10 min, 1-minute delay.
+- Triggers: 1,682 in 265 series (20.5%). First trigger per series (registered): 265 bets
+  **−0.6% [−9.2, +8.4]**. All triggers: 1,682 bets −6.0% [−9.6, −2.3].
+- Kalshi leading: 193 bets −3.8%. Polymarket US leading: 72 bets +7.9% [−8.7, +23.9].
+- By move size: 5–8c −6.3% (195), 8–15c +14.3% (58), 15c+ +18.6% (12).
+- By time to start: 24–48 h −12.6% (123), 6–24 h +9.6% (90), 1–6 h +24.6% (29), < 1 h −14.0%.
+- Median trigger 21.8 h before the start. Room (leader's mid minus our cost): median 3.1c.
+- Lag: the lagging venue closed half the gap before the start in 76% of cases; median 71
+  minutes (p25 17, p75 293).
+- App fee: 247 bets −0.2%; all triggers −5.9%.
+- **H26 fails.** Moves of 5c are mostly noise that the other venue rightly ignores. The
+  subgroups that look positive (large moves, Polymarket US leading, 1–24 h) are post hoc,
+  have CIs that include zero, and are not adopted.
+
+### Tournament names (part F item 2)
+- Cause: the stand-in learns "Leaguepedia tournament → OE league" from games both sources
+  have, and the map file was rebuilt only weekly from games before a cutoff. A competition
+  OE had not yet published (any yearly event in its first days, and every league whose 2026
+  games came after the cutoff) was skipped. Its teams then looked stale to the live
+  freshness guard, so their matches were skipped too.
+- Fix (`lp_bridge.py`): a fixed table `KNOWN_LEAGUES` (48 tokens, learned from all 2026
+  games: LCK CL, LIT, EBL, Rift Legends, Hitpoint Winter, Worlds, KeSPA Cup, WSCI, First
+  Stand, Demacia Cup, DCGI, Americas Cup, Asian Games...). The learned map overrides it, and
+  is now rebuilt daily. Two provisional 2027 page names: "First Stand: All In" → FST,
+  "LJL Elite" → LJL.
+- New check: `python -m lolbot.lp_bridge names --since 2027-01-01 --until 2027-02-01`.
+  Leaguepedia has 99 January matches posted so far (LEC, CBLOL, Shark Gaming-Ligaen,
+  Omnicup, REKT Genesis). All 48 in covered competitions map to an OE league, and all their
+  teams map to OE teams.
+- 2027 tournament pages (refreshed 2026-12-22, 87 pages): every competition OE covered in
+  2026 maps (LCK Cup, LCK CL Kickoff, LPL, LEC, LCS Lock-In, CBLOL Cup, LFL, LES, PCS, VCS,
+  LJL, MSI, First Stand). Not mapped: Esports Nations Cup, Balkan Legends League, Liga Żabki,
+  LJL Rising, Omnicup, Predator League, REKT Genesis Series, RTV, UKIC. Two may be renamed
+  versions of competitions OE covered (UKIC, maybe instead of NLC; Liga Żabki, Polish, maybe
+  instead of Rift Legends). Not guessed; the daily learned map adds them once OE has games.
+  Until then those teams are skipped by the freshness guard, which is the intended
+  behavior, and January matches fall under the season-opener guard anyway.
+- **Live league label fixed** (`live.py`). Picks labeled a match with the team's last OE
+  league. 103 of 339 teams' last league is an event (EM, WLDs, DCGI, WSCI...). KT, JDG,
+  Vitality and others last played in DCGI, so their January LCK / LPL / LEC matches would
+  have been labeled DCGI: wrong for the minor-league scope, the season-opener guard and the
+  model's league input. Now: the league of the Leaguepedia tournament for that pair, else
+  the team's home league (last non-event league). On the January schedule, 21 of the 48
+  LEC / CBLOL rows changed from DCGI / WLDs to the right league. Replay of 2026-08-14 ran
+  clean.
+
+**Look count after part F:** about 205 before; part F added about 40 (H24 about 6, H25
+about 8, diagnostics about 10, H26 about 16). **About 245 looks at 2026 market results.**
