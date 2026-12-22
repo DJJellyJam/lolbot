@@ -1221,3 +1221,49 @@ in advance, one run each, every result is a 2026 look.
 - **Capacity (descriptive):** Kalshi contracts traded in the 6 h before the start, and
   Polymarket US quote changes, for markets the frozen rule bets. This is not a return test;
   it sizes how much money the edge can absorb.
+
+### H27 entry timing (`scripts/research/entry_timing.py`) — PASSES
+Minor leagues, Jul–Oct 2026, each venue's own rolling monthly blend, 10-minute checks,
+1-minute quotes ≤ 10 minutes old, spread ≤ 15c, only after both teams' last game.
+
+| Venue | Rule | Bets | ROI [90% CI] | Units |
+|---|---|---|---|---|
+| Kalshi (866 series) | fixed 6 h | 63 | +8.1% [−12.7, +28.3] | +2.5 |
+| | **first edge ≥ 6c from T − 24 h** | 151 | **+26.1% [+14.8, +37.2]** | +21.1 |
+| | first edge ≥ 6c from T − 12 h | 126 | +22.3% [+10.2, +35.1] | +14.8 |
+| Polymarket US, API fee (858) | fixed 6 h | 117 | +35.9% [+20.1, +50.4] | +18.5 |
+| | **first edge ≥ 6c from T − 24 h** | 260 | **+45.0% [+34.4, +55.3]** | +53.4 |
+| | first edge ≥ 6c from T − 12 h | 190 | +32.8% [+21.0, +44.1] | +28.9 |
+
+- Both registered variants beat the 6 h rule on ROI and units, on both venues. **H27 passes.**
+- Entry: median 18–20 h before the start (from T − 24 h). Every 6 h bet is also taken, at an
+  earlier time. Entries in the last 3 h lose (14 bets); those are rare.
+- By month (from T − 24 h): Kalshi Jul +18.5%, Aug +36.4%, Sep +22.8%, Oct +3.6% (6 bets);
+  Polymarket US Jul +51.8%, Aug +26.8%, Sep +84.1%, Oct +50.8% (11 bets).
+- **Checks (not registered, about 25 looks):**
+  - Not quote glitches: 122 of 151 Kalshi and 219 of 260 Polymarket US entry asks stayed
+    within 2c for at least 10 minutes (fillable by a 10-minute logger): +22.6% and +37.3%.
+  - Prices moved toward our side by the start: median +5c (Kalshi) and +6c (Polymarket US).
+  - Placebo 1 (shuffled predictions, blend refitted): the blend learns to ignore the model and
+    makes 0–13 bets. Placebo 2 (real blend weights, predictions shuffled across series): 400–550
+    bets per variant, every one losing (−8% to −20%), on three seeds. The profit comes from the
+    model's information, not from the method or the price data.
+  - Accuracy by hours before the start (`accuracy_by_time.py`): the market beats the model at
+    every time from 24 h to 15 minutes (minor leagues: by 0.04–0.08 log loss), and markets
+    improve only slightly as the start nears. So the gain is not "early markets are
+    uninformed"; it is more chances to buy at a price far enough from the model.
+  - Realized ROI is still well above what the entry edge or the move to the close implies.
+    The same pattern was seen at 6 h in parts D–F. It is consistent with a remaining leak that
+    no check has found, or with the model knowing something the market lacks in the cases where
+    they disagree. Treat the size of the edge with suspicion; the 2027 paper/real results are the
+    test.
+- Capacity: on Kalshi entry markets, contracts traded between the entry and the start:
+  median 2,661 (about $1,500), p25 825, p10 290. In the first hour after entry: median 0. The
+  entry is mostly against resting quotes whose size is unknown until the depth logs.
+
+### H29 single-venue pricing out of window — NOT TESTABLE
+Polymarket US listed only 12 minor-league series from Apr 16 to Jun 30 with a 6 h price (10
+with a Kalshi quote, 2 with Kalshi listed but no usable quote). The rule made 1 bet. No
+conclusion; the effect rests on the Jul–Oct diagnostic only.
+
+**Look count after part G: about 245 + 35 = about 280.**
