@@ -221,11 +221,12 @@ def kalshi_minute_backfill(series: str = "KXLOLMAP", before_min: int = 60, after
             print(f"  {i}/{len(todo)}", flush=True)
 
 
-def kalshi_game_minute_backfill(before_h: float = 48, after_h: float = 2) -> None:
+def kalshi_game_minute_backfill(before_h: float = 48, after_h: float = 2, all_markets: bool = False) -> None:
     """1-minute candles for KXLOLGAME (series winner) markets whose series also has a
     matched Polymarket US market, from `before_h` hours before the OE start to `after_h`
     after it (the same span as the Polymarket US history). For cross-venue tests (H19/H20).
-    Cached under cache/kalshi_game_minute/."""
+    all_markets=True (part H follow-up): every matched KXLOLGAME market, for entry timing in
+    January-June. Cached under cache/kalshi_game_minute/."""
     series = "KXLOLGAME"
     (CACHE / "kalshi_game_minute").mkdir(parents=True, exist_ok=True)
     src = {m["ticker"]: m.get("_source") for m in
@@ -233,9 +234,9 @@ def kalshi_game_minute_backfill(before_h: float = 48, after_h: float = 2) -> Non
     mt = pd.read_parquet(OUT / "matched.parquet")
     mt = mt[mt["series_id"].notna() & ~mt["ambiguous"].fillna(True).astype(bool)]
     both = set(mt.loc[mt["venue"] == "polyus", "series_id"])
-    k = mt[(mt["venue"] == "kalshi") & mt["series_id"].isin(both)]
+    k = mt[(mt["venue"] == "kalshi") & (mt["series_id"].isin(both) | all_markets)]
     todo = [r for r in k.itertuples(index=False) if not _cache_path("kalshi_game_minute", r.market).exists()]
-    print(f"kalshi game minute: {len(k)} markets on series Polymarket US also listed, {len(todo)} to fetch", flush=True)
+    print(f"kalshi game minute: {len(k)} markets{'' if all_markets else ' on series Polymarket US also listed'}, {len(todo)} to fetch", flush=True)
     for i, r in enumerate(todo, 1):
         t0 = pd.Timestamp(r.oe_start)
         params = {"start_ts": int((t0 - pd.Timedelta(hours=before_h)).timestamp()),
@@ -437,12 +438,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("what", choices=["kalshi", "polymarket", "build", "kalshi-minute", "kalshi-game-minute"])
     ap.add_argument("--series", default="KXLOLGAME")
     ap.add_argument("--limit", type=int, default=None, help="max markets to fetch this run")
+    ap.add_argument("--all-kalshi", action="store_true", help="kalshi-game-minute: every matched market")
     ap.add_argument("--types", default=None,
                     help="Polymarket sportsMarketTypes to fetch instead of match winners, comma "
                          "separated, e.g. child_moneyline,map_handicap,totals,kill_over_under_game")
     a = ap.parse_args(argv)
     if a.what == "kalshi-game-minute":
-        kalshi_game_minute_backfill()
+        kalshi_game_minute_backfill(all_markets=a.all_kalshi)
         kalshi_minute_build("kalshi_game_minute", "kalshi_game_minute.parquet")
     elif a.what == "kalshi-minute":
         kalshi_minute_backfill()

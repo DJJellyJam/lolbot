@@ -1363,3 +1363,36 @@ from entry to start: median $1,941, p25 $482, p10 $221. Stake = min(target, shar
   [−43.9, +38.2]; all leagues 35 bets +9.3%.
 - **The guard stays.** The new rule shows no edge in openers, and the market is far ahead of
   the model there. Small sample; revisit after the 2027 openers.
+
+### H30 (written 2026-12-22, before the January–June Kalshi 1-minute data was downloaded)
+Entry timing has only been tested on July–October. Kalshi 1-minute candles for every matched
+KXLOLGAME market (`market_history kalshi-game-minute --all-kalshi`) extend it to January–June.
+- **Rule, fixed in advance:** the conservative H27 version: first edge >= 6c from T − 24 h to
+  T − 30 min, 10-minute checks, entry at the ask 2 minutes after the signal plus 1c, minor
+  leagues, busy-team exclusion, the monthly blend (months with >= 150 earlier series), the
+  season-opener guard (league's first 28 days of the year) applied as live. Backtest
+  predictions (no live-code replay for these months).
+- **Pass:** ROI > 0 with the 95% CI lower bound > 0, and ROI above the fixed 6 h bet on the
+  same months. Also reported: CLV vs close mid and bid, by month, and major leagues as the
+  diagnostic (expected: no excess).
+- **If it fails:** the July–October result is treated as possibly specific to that period,
+  and stakes in the 2027 plan are halved until 2027 results say otherwise.
+- Looks: this is one more look at 2026 Kalshi prices (new months at 1-minute resolution).
+
+**Team mapping (`mapping_check.py`).** Live `map_pair` vs the backtest's matching on 5,493
+Kalshi markets of 2026 (about 2,750 matches; two markets per match):
+- Current rule: right 93.8%, wrong 1.35% (74), skipped 4.9%.
+- **With schedule confirmation** (Leaguepedia has the same pair within 6 h of the market start,
+  in a covered competition whose league is one of the teams' home leagues or an event league):
+  right 92.4%, **wrong 0.66% (36)**, skipped 7.0%. 98.5% of right maps confirm. Adopted in
+  `live.py` (guard 4).
+- Patterns removed by the confirmation: main team vs academy (Los Heretics → Team Heretics, Top
+  Esports Challenger → Top Esports), sister teams (Galions / Galions Sharks, KOI / KOI Fénix, Team
+  Secret / Team Secret Whales), and abbreviations (LOS → Colossal Gaming instead of LØS; LNG / LGD).
+- The 36 left: 14 are teams OE gave a new ID on that very day (Bubliki, ZEN, Hooligans, Vantex,
+  Dominion Goblins, DIA Ozarox, Washed): the live code can only use the old ID of the same team,
+  so these are harmless. The 22 real ones: LUA Gaming → its old OE ID instead of LUA EClub (10,
+  LES) and EDward Gaming Youth Team → EDward Gaming (12, AM / WSCI). True wrong rate about 0.4%.
+- Tried and dropped: an academy-name guard (a Youth / Academy / Challengers name maps only to a
+  team with such a name). It made mapping worse (wrong 1.78%, skipped 7.9%) and didn't fix EDG
+  Youth Team.

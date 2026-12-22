@@ -43,7 +43,8 @@ explicit decision, a change to the ground rules, and hard loss and stake limits.
    Most of January is therefore logged, not picked.
 3. **Regular-season Bo5** (H23): Bo5 outside playoffs is never picked.
 4. **Team mapping:** a market whose teams don't map to one unambiguous OE team pair is
-   skipped.
+   skipped. Since part H the pair must also be **confirmed by the Leaguepedia schedule**: the same two teams within 6 h of the market's start, in a competition whose
+   league is one of the teams' home leagues or an international/cup event.
 5. **League:** the match's league is the Leaguepedia tournament's league (part F fix), else
    the team's home league. Competitions OE doesn't cover get no stand-in rows, so their
    teams trip the freshness guard.
@@ -91,3 +92,4 @@ explicit decision, a change to the ground rules, and hard loss and stake limits.
 - 2026-12-22: hourly picks task registered (section 4); first pick per market kept.
 - 2026-12-22: entry timing changed to "first 6¢ edge from 24 h to 30 min before" (H27 passed),
   10-minute runs, busy-team guard added.
+- 2026-12-22: part H schedule confirmation added to guard 4 (an academy-name guard was tried and dropped: it made mapping worse).

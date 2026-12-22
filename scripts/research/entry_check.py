@@ -25,9 +25,12 @@ ap.add_argument("--delay", type=int, default=0)
 ap.add_argument("--slip", type=float, default=0.0)
 ap.add_argument("--start-h", type=float, default=24)
 ap.add_argument("--major", action="store_true", help="major leagues instead of minor (diagnostic)")
+ap.add_argument("--from", dest="w0", default="2026-07-01")
+ap.add_argument("--to", dest="w1", default="2026-11-01")
+ap.add_argument("--no-openers", action="store_true", help="skip a league's first 28 days of the year (live guard)")
 a = ap.parse_args()
 MAXAGE = pd.Timedelta(minutes=10)
-W0, W1 = pd.Timestamp("2026-07-01", tz="UTC"), pd.Timestamp("2026-11-01", tz="UTC")
+W0, W1 = pd.Timestamp(a.w0, tz="UTC"), pd.Timestamp(a.w1, tz="UTC")
 sig = lambda z: 1 / (1 + np.exp(-z))
 
 m = load_model("trprroster")
@@ -51,6 +54,11 @@ for venue, g in rows.groupby("venue"):
             coef[(venue, mo)] = _fit_blend(hist).coef_[0]
 rows = rows[(rows.start >= W0) & (rows.start < W1) & (rows.league.isin(MAJOR_LEAGUES) if a.major else ~rows.league.isin(MAJOR_LEAGUES))]
 rows = rows[[(v, mo) in coef for v, mo in zip(rows.venue, rows.month)]]
+if a.no_openers:
+    sp = load_model("trprroster")
+    first = sp[sp.start.dt.year == 2026].groupby("league").start.min()
+    rows = rows[(rows.start - rows.league.map(first)) >= pd.Timedelta(days=28)]
+print("series by month:", rows.drop_duplicates(["series_id", "venue"]).groupby(["venue", "month"]).size().to_dict())
 last = _last_game_before_series()
 
 # Schedule-only rule: last Leaguepedia-scheduled match of either team before the series.
@@ -104,56 +112,64 @@ for (sid, venue), g in rows.groupby(["series_id", "venue"]):
         times = times[times > sl] if pd.notna(sl) else times
     elif pd.notna(lg):
         times = times[times > lg]
+    t6 = pd.DatetimeIndex([T - pd.Timedelta(hours=6)])
+    times6 = t6[t6 > (sched_last.get(sid, pd.NaT) if a.sched else lg)] if pd.notna(sched_last.get(sid, pd.NaT) if a.sched else lg) else t6
     if len(times) == 0:
         continue
-    etimes = times + pd.Timedelta(minutes=a.delay)
-    best = None
-    for x in g.itertuples(index=False):
-        if venue == "kalshi":
-            if x.market not in kg:
-                continue
-            P = kg[x.market]
-            q, qe = quotes(P, ["bid", "ask"], times), quotes(P, ["bid", "ask"], etimes)
-            mid = (q.bid + q.ask) / 2
-            p = pd.Series(sig(c[0] * _logit(mid) + c[1] * _logit(x.p_model)))
-            legs = [(p, q.ask, qe.ask, x.won, mid, "yes")]
-        else:
-            if x.market not in ug:
-                continue
-            P = ug[x.market]
-            q, qe = quotes(P, ["yes_ask", "no_ask"], times), quotes(P, ["yes_ask", "no_ask"], etimes)
-            mid = (q.yes_ask + 1 - q.no_ask) / 2
-            p = pd.Series(sig(c[0] * _logit(mid) + c[1] * _logit(x.p_model)))
-            legs = [(p, q.yes_ask, qe.yes_ask, x.won, mid, "yes"), (1 - p, q.no_ask, qe.no_ask, 1 - x.won, 1 - mid, "no")]
-        fee = kalshi_fee if venue == "kalshi" else (lambda v: taker_fee(v, a.theta))
-        for pp, ask, ask_e, won, md, side in legs:
-            sig_cost = ask + fee(ask.fillna(0.5).to_numpy())
-            ok = ((pp - sig_cost) >= a.edge) & (sig_cost > 0.02) & (sig_cost < 0.98)
-            if not ok.any():
-                continue
-            i = int(np.argmax(ok.to_numpy()))
-            if best is not None and times[i] >= best["t"]:
-                continue
-            ea = ask_e.iloc[i] + a.slip
-            if np.isnan(ea) or not (0 < ea < 1):
-                best = {"t": times[i], "skip": True}
-                continue
-            cost = float(ea + fee(np.array([ea]))[0])
-            # Closing prices for our side: last quote before the start (at most 60 min old).
-            cq = quotes(P, list(P.columns.drop(["market", "ts"], errors="ignore")), pd.DatetimeIndex([T - pd.Timedelta(minutes=1)]),
-                        pd.Timedelta(minutes=60)).iloc[0]
+    def evaluate(times):
+        etimes = times + pd.Timedelta(minutes=a.delay)
+        best = None
+        for x in g.itertuples(index=False):
             if venue == "kalshi":
-                cmid, cbid = (cq.bid + cq.ask) / 2, cq.bid
+                if x.market not in kg:
+                    continue
+                P = kg[x.market]
+                q, qe = quotes(P, ["bid", "ask"], times), quotes(P, ["bid", "ask"], etimes)
+                mid = (q.bid + q.ask) / 2
+                p = pd.Series(sig(c[0] * _logit(mid) + c[1] * _logit(x.p_model)))
+                legs = [(p, q.ask, qe.ask, x.won, mid, "yes")]
             else:
-                cm = (cq.yes_ask + 1 - cq.no_ask) / 2
-                cmid, cbid = (cm, 1 - cq.no_ask) if side == "yes" else (1 - cm, 1 - cq.yes_ask)
-            best = {"t": times[i], "skip": False, "series_id": sid, "venue": venue, "league": r0.league,
-                    "month": r0.month, "T": T, "market": x.market, "side": side, "p": float(pp.iloc[i]),
-                    "mid": float(md.iloc[i]), "sig_cost": float(sig_cost.iloc[i]), "cost": cost, "won": won,
-                    "h": (T - times[i]).total_seconds() / 3600, "close_mid": cmid, "close_bid": cbid,
-                    "blocked_by_actual": bool(pd.notna(lg) and times[i] <= lg)}
-    if best and not best["skip"]:
-        out.append(best)
+                if x.market not in ug:
+                    continue
+                P = ug[x.market]
+                q, qe = quotes(P, ["yes_ask", "no_ask"], times), quotes(P, ["yes_ask", "no_ask"], etimes)
+                mid = (q.yes_ask + 1 - q.no_ask) / 2
+                p = pd.Series(sig(c[0] * _logit(mid) + c[1] * _logit(x.p_model)))
+                legs = [(p, q.yes_ask, qe.yes_ask, x.won, mid, "yes"), (1 - p, q.no_ask, qe.no_ask, 1 - x.won, 1 - mid, "no")]
+            fee = kalshi_fee if venue == "kalshi" else (lambda v: taker_fee(v, a.theta))
+            for pp, ask, ask_e, won, md, side in legs:
+                sig_cost = ask + fee(ask.fillna(0.5).to_numpy())
+                ok = ((pp - sig_cost) >= a.edge) & (sig_cost > 0.02) & (sig_cost < 0.98)
+                if not ok.any():
+                    continue
+                i = int(np.argmax(ok.to_numpy()))
+                if best is not None and times[i] >= best["t"]:
+                    continue
+                ea = ask_e.iloc[i] + a.slip
+                if np.isnan(ea) or not (0 < ea < 1):
+                    best = {"t": times[i], "skip": True}
+                    continue
+                cost = float(ea + fee(np.array([ea]))[0])
+                # Closing prices for our side: last quote before the start (at most 60 min old).
+                cq = quotes(P, list(P.columns.drop(["market", "ts"], errors="ignore")), pd.DatetimeIndex([T - pd.Timedelta(minutes=1)]),
+                            pd.Timedelta(minutes=60)).iloc[0]
+                if venue == "kalshi":
+                    cmid, cbid = (cq.bid + cq.ask) / 2, cq.bid
+                else:
+                    cm = (cq.yes_ask + 1 - cq.no_ask) / 2
+                    cmid, cbid = (cm, 1 - cq.no_ask) if side == "yes" else (1 - cm, 1 - cq.yes_ask)
+                best = {"t": times[i], "skip": False, "series_id": sid, "venue": venue, "league": r0.league,
+                        "month": r0.month, "T": T, "market": x.market, "side": side, "p": float(pp.iloc[i]),
+                        "mid": float(md.iloc[i]), "sig_cost": float(sig_cost.iloc[i]), "cost": cost, "won": won,
+                        "h": (T - times[i]).total_seconds() / 3600, "close_mid": cmid, "close_bid": cbid,
+                        "blocked_by_actual": bool(pd.notna(lg) and times[i] <= lg)}
+        return best
+    for rule, tt in (("timing", times), ("fixed6", times6)):
+        if len(tt) == 0:
+            continue
+        best = evaluate(tt)
+        if best and not best["skip"]:
+            out.append({**best, "rule": rule})
 d = pd.DataFrame(out)
 d["edge"] = d.p - d.sig_cost
 d.to_parquet(f"data/processed/entry_check_{a.tag}.parquet", index=False)
@@ -167,9 +183,16 @@ def show(name, x):
           f"  CLV vs close mid {clv:+.1f}c, vs close bid {clvb:+.1f}c")
 
 
-print(f"\n[{a.tag}] preds={'live replay' if a.preds else 'backtest'} sched={a.sched} delay={a.delay} min slip={a.slip}")
+print(f"\n[{a.tag}] preds={'live replay' if a.preds else 'backtest'} sched={a.sched} delay={a.delay} min slip={a.slip} "
+      f"window {a.w0}..{a.w1} {'major' if a.major else 'minor'} openers={'skipped' if a.no_openers else 'kept'}")
+f6 = d[d.rule == "fixed6"]
+d = d[d.rule == "timing"]
 for v in ("kalshi", "polyus"):
-    show(v, d[d.venue == v])
+    if len(d[d.venue == v]):
+        show(v, d[d.venue == v])
+        show(f"  {v} fixed 6 h", f6[f6.venue == v])
+        for mo, x in d[d.venue == v].groupby("month"):
+            show(f"    {mo}", x)
 if a.sched:
     b = d[d.blocked_by_actual]
     print(f"  entries the actual-games rule would have blocked: {len(b)}")

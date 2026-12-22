@@ -6,6 +6,8 @@ from lolbot.backtest import _roi
 
 tag = sys.argv[1] if len(sys.argv) > 1 else "live_lat2slip1"
 d = pd.read_parquet(f"data/processed/entry_check_{tag}.parquet")
+if "rule" in d.columns:
+    d = d[d.rule == "timing"]
 kc = pd.read_parquet("data/markets/kalshi_game_minute.parquet").rename(columns={"ticker": "market"})
 kc["dv"] = kc.volume.fillna(0) * ((kc.bid + kc.ask) / 2)
 k = d[d.venue == "kalshi"].copy()

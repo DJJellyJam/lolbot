@@ -5,6 +5,8 @@ import numpy as np, pandas as pd
 from lolbot.backtest import _roi
 
 d = pd.read_parquet(f"data/processed/entry_check_{sys.argv[1] if len(sys.argv) > 1 else 'base'}.parquet")
+if "rule" in d.columns:
+    d = d[d.rule == "timing"]
 d["edge_b"] = pd.cut(d.edge, [0.06, 0.08, 0.12, 1], right=False, labels=["6-8c", "8-12c", ">=12c"])
 d["price_b"] = pd.cut(d.cost, [0, 0.3, 0.5, 0.7, 1], right=False, labels=["<0.30", "0.30-0.50", "0.50-0.70", ">=0.70"])
 d["h_b"] = pd.cut(d.h, [0.5, 6, 12, 24.01], right=False, labels=["0.5-6h", "6-12h", "12-24h"])

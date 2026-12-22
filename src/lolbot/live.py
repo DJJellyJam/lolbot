@@ -82,7 +82,7 @@ def playoff_flags(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list[bool]:
             out.append(True)
             continue
         cand = [(abs((s - r.start).total_seconds()), f) for s, f in sched.get(frozenset((r.team_key, r.opp_key)), [])
-                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= 12 * 3600]
+                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= window_h * 3600]
         out.append(min(cand)[1] if cand else False)
     return out
 
@@ -106,7 +106,7 @@ def schedule_best_of(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list:
     out = []
     for r in mk.itertuples(index=False):
         cand = [(abs((s - r.start).total_seconds()), v) for s, v in sched.get(frozenset((r.team_key, r.opp_key)), [])
-                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= 12 * 3600]
+                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= window_h * 3600]
         out.append(min(cand)[1] if cand else None)
     return out
 
@@ -118,7 +118,7 @@ EVENT_LEAGUES = {"WLDs", "MSI", "FST", "EWC", "KeSPA Cup", "DCup", "DCGI", "WSCI
                  "CCWS", "IC", "EM"}
 
 
-def schedule_league(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list:
+def schedule_league(mk: pd.DataFrame, idx: dict, now: pd.Timestamp, window_h: float = 12) -> list:
     """Per market row: the OE league of the Leaguepedia tournament for the same team pair
     within 12 h (lp_bridge.league_map), else None. This is the series' own league, as in the
     backtest; the fallback (the team's home league) is used when the schedule has no row."""
@@ -138,7 +138,7 @@ def schedule_league(mk: pd.DataFrame, idx: dict, now: pd.Timestamp) -> list:
     out = []
     for r in mk.itertuples(index=False):
         cand = [(abs((s - r.start).total_seconds()), v) for s, v in sched.get(frozenset((r.team_key, r.opp_key)), [])
-                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= 12 * 3600]
+                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= window_h * 3600]
         out.append(min(cand)[1] if cand else None)
     return out
 
@@ -645,6 +645,17 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # which labels a January LCK match "DCGI" when the team's last game was that invitational.
     ev = schedule_league(mk, idx, now)
     mk["league"] = [e or idx[k].get("home", idx[k]["league"]) for e, k in zip(ev, mk["team_key"])]
+    # Mapping confirmation (part H, 2026-12-22): pick only if Leaguepedia schedules this exact
+    # pair within 6 h of the market's start in a covered competition whose league is one of the
+    # two teams' home leagues or an event league. On 5,493 Kalshi markets of 2026 this halved
+    # wrong maps (1.35% -> 0.66%) for 2.1 points more skips; 98.5% of right maps confirm.
+    ev6 = schedule_league(mk, idx, now, window_h=6)
+    mk["unconfirmed"] = [not (e and (e in EVENT_LEAGUES or e in {idx[a].get("home"), idx[b].get("home")}))
+                         for e, a, b in zip(ev6, mk["team_key"], mk["opp_key"])]
+    if simulate:
+        mk["unconfirmed"] = False  # the archive replay has no schedule as of then
+    elif mk["unconfirmed"].any():
+        print(f"mapping confirmation: {int(mk['unconfirmed'].sum())} market rows not confirmed by the schedule (skipped)")
     mu = (mk.assign(pair=[tuple(sorted((a, b))) for a, b in zip(mk["team_key"], mk["opp_key"])])
             .sort_values("start").drop_duplicates("pair"))
     mu = pd.DataFrame({"team_a": [p[0] for p in mu["pair"]], "team_b": [p[1] for p in mu["pair"]],
@@ -716,7 +727,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
             pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98
                         and (include_openers or not r.opener) and not r.stale_team and not r.reg_bo5
-                        and not r.busy_team)
+                        and not r.busy_team and not r.unconfirmed)
             frac = min(0.05, max(0.0, 0.25 * edge / (1 - cost))) if pick else 0.0
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
                         "event": r.event, "team": team,
@@ -725,7 +736,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                         "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
                         "cost": round(float(cost), 4), "edge": round(float(edge), 4), "pick": pick,
                         "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
-                        "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team),
+                        "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team), "unconfirmed": bool(r.unconfirmed),
                         "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
     res = pd.DataFrame(out)
     if res.empty:
