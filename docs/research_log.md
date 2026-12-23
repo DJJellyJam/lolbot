@@ -2033,3 +2033,25 @@ Only counts and quote quality had been looked at. 2026 only: the 2025 price hist
   unknown team names (e.g. BIG on Polymarket US); such matches are missed, never mispriced.
 
 **Part M look count:** M1 10, August replays 5. Total about **470**.
+
+## Model search, 2026-12-23 (unattended job; plan written before any trial)
+
+User's order: find better series win probabilities hours before the match. No 2026 results, no market prices: every table is cut at 2026-01-01 when it is read.
+Nothing here changes the live model, the strategy or the scheduled tasks. Code: `scripts/search/`.
+
+- **Main score:** minor-league series log loss (minor = not in `evaluate.MAJOR_LEAGUES`). Also all-series log loss and calibration error (10 bins).
+- **Search window:** series of 2022-2023, predicted walk-forward from July 2021. Leaguepedia roster moves only start in mid-2023, so here every candidate AND the baseline use each team's
+  **previous lineup**. Calibration: one slope per best-of, refitted monthly on earlier walk-forward predictions only.
+- **Confirmation window:** 2024-2025 with **roster-adjusted** lineups (6 h before), predictions from January 2023 for the calibration. Opened once, for at most 3 finalists, which are
+  written to `data/search/finalists.json` first. This window has served as a gate many times (parts B to M), and the current model's rating settings and tree count were chosen on it, so it is not fresh evidence;
+  the second point favours the baseline.
+- **Baseline:** the current model (trpr) in the same setup. Before that, the code must reproduce its stored 2024-25 figure (0.5710) under the old setup.
+- **Trials:** random search. Screen = retrained every 6 months; full = retrained monthly, for the best 10% of each step. Steps: ratings, form fading, LightGBM, other model types,
+  dropping feature groups, ensembles (at least 60 minutes).
+- **Choosing within a step:** half the trial's own score, half a smoothed score (random forest over all trials' settings), then the top 3 are re-scored as the average with 6 near neighbours.
+- **Luck check:** the best score is compared with the best that the same number of trials would show if none were truly better (daily differences centred at 0, match days resampled).
+- **Finalists (at most 3, fixed types):** A = best single LightGBM; B = best equal-weight average of different model types and seeds; C = stacking fitted on earlier data only.
+- **Pass, on 2024-25:** minor-league log loss difference to the baseline has a 90% interval entirely below 0 (paired, match days resampled); all-series log loss not higher; all-series
+  calibration error not higher. Three finalists are tried, so the chance of a lucky pass is above 5%; a 98.3% interval is shown as well. Passing means **proposed**, nothing more.
+- **Limits:** 8 workers with one thread each at below-normal priority, hard stop 15:45, one failed trial is logged and skipped. The patch features keep using the current ratings.
+- **Leaguepedia history (separate job):** scoreboards 2020-2025 into `data/leaguepedia/history/`, not merged; table of games missing from OE by year and league.
