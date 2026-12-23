@@ -19,8 +19,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS = ROOT / "data" / "status" / "runs.jsonl"
-START = datetime(2027, 1, 2, 6, tzinfo=timezone.utc)   # 2027-01-02 00:00 Central
-EVERY_MIN = {"price-logger": 10, "paper-picks": 10}
+JAN2 = datetime(2027, 1, 2, 6, tzinfo=timezone.utc)   # 2027-01-02 00:00 Central
+DEC23 = datetime(2026, 12, 23, 6, tzinfo=timezone.utc)
+EVERY_MIN = {"price-logger": 10, "paper-picks": 10, "update-watch": 10}
+START = {"price-logger": DEC23, "paper-picks": JAN2, "update-watch": DEC23}
 ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
 
 
@@ -68,7 +70,7 @@ def track(task: str):
 def missed(hours: float = 24, now: datetime | None = None, path: Path | None = None) -> dict[str, dict]:
     """Per 10-minute task: runs expected / done / failed in the window and the gaps (> 2.5 intervals)."""
     now = now or datetime.now(timezone.utc)
-    t0 = max(now - timedelta(hours=hours), START)
+    t0s = {k: max(now - timedelta(hours=hours), v) for k, v in START.items()}
     rec = []
     p = path or RUNS
     if p.exists():
@@ -79,6 +81,7 @@ def missed(hours: float = 24, now: datetime | None = None, path: Path | None = N
                 continue
     out = {}
     for task, every in EVERY_MIN.items():
+        t0 = t0s[task]
         r = sorted((datetime.fromisoformat(x["start"]), x) for x in rec if x["task"] == task)
         r = [(t, x) for t, x in r if t0 <= t <= now]
         pts = [(t0, None), *r, (now, None)]

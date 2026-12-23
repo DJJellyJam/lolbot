@@ -1877,3 +1877,88 @@ every team maps (only "TBD" slots don't). LCK Cup, LPL and LCS Lock-In matches a
 **K1 Bo2: excluded** from picks (strategy guard 7).
 
 **K2.** `docs/strategy_2027.md` holds the final text for the 2027-01-15 freeze.
+
+## Part L (2026-12-23): outside review — reliability, early listings, backtest corrections
+
+An outside review re-scored `entry_check_h35.parquet` and read the live code. Every claim was checked first.
+
+**L-A1 the update of 2026-12-23 02:05 UTC.** Confirmed: the OE download failed at once (getaddrinfo) and was not retried. **It
+was worse than reported:** a Windows shutdown at 20:06 local killed the whole update during the next step, so it wrote no error file and
+nothing said the data was old. Also, the task had started at 20:01 (31 minutes late) and was suspended for four minutes.
+- "hybrid ratings" 22,344 s on 2026-12-22: **sleep, not slow.** The step began 14:58:51Z; the lid closed at 14:58:55Z (on battery), the
+  laptop slept, then hibernated, and resumed at 21:11:04Z; the step ended at 21:11:15Z. The ratings calculation itself takes 4.4 s.
+- Fixed: waits up to 30 min for the network; download steps get 4 tries (30 s, 2 min, 5 min); `update_state.json` and a lock that Windows
+  frees when the process dies show a killed run; `lolbot.watch` runs failed, killed and missed updates again. Tables are now
+  written to a temporary file and swapped in, since updates and picks can overlap.
+
+**L-A2 freshness guard.** Confirmed: `oe_end = games.date.max()` was global. Now per team (`lolbot.freshguard`): a finished
+Leaguepedia match must be in the data with all its games. Also found: the busy-team guard ignored a match that had started more than 3 h ago
+and was still running (a long Bo5), and the freshness guard didn't see it either, as it had no result yet. Fixed.
+
+**L-A3 considered.jsonl.** Confirmed: one missed run at the top of the hour lost the series. Now the first run 5.5–6.5 h before the start writes it,
+once. Pick rows were repeated every 10 minutes; now once per venue and series. Rows carry `kind` (`all_series` / `pick`).
+
+**L-A4 bets the per-team guard would have blocked** (`entry_fresh.py`; 372 H35 bets; blocked = a team's previous match was over but not in
+the data yet; the time Leaguepedia needs to post a scoreboard isn't known, so three guesses):
+
+| Scoreboard posted after | Twice-daily updates | Plus an update after each match (45 min) |
+|---|---|---|
+| 0 h | 19.4% | 10.2% |
+| 1 h | 21.2% | 12.1% |
+| 3 h | 23.7% | 16.4% |
+
+Above the 5% limit, so the update after each match was added. Blocked bets are mostly delayed, not lost: when they wait for the data (1 h case),
+twice daily gives Kalshi 134 bets +22.1%, Polymarket US 222 bets +34.9%; with the extra update 135 at +21.4% and 233 at +37.8% (no guard: 135 at +21.0%,
+237 at +38.1%). This assumes updates run on time; on 2026-12-22 both scheduled updates were late or killed.
+
+**False alarms of the guard** (`guard_check.py`: real 2026 schedule against complete game data, so nothing is merely late): 51 of 372 bets (13.7%) are blocked
+because of a match OE never got: 27 in competitions OE covers but with that match missing (7.3%), 24 in competitions it doesn't cover (6.5%, the older 4-day rule).
+Those 51 bets made 2.5 of the 59.3 units. The rule is kept as asked (any missing match blocks). Live, the Leaguepedia stand-in fills some of the covered gaps, so the
+real share should be lower. The check also found a bug in the new guard, fixed with a test: matches against an opponent whose name can't be mapped always blocked
+(1,744 covered matches: 107 flagged before, 76 after). These blocks come on top of the late-data blocks in the table above.
+
+**L-A5 price logger.** Confirmed: depth only within 48 h of the start, and only the top 10 levels. Now full books for every open LoL match market on Kalshi (100 per
+request) and Polymarket US, plus `first_seen` / `first_two_sided`. Checked on 42 open Dota 2 markets (no LoL match is listed): the best offer equals the quoted
+ask on 42 of 42. **Started 2026-12-22 23:12 local** instead of January 2.
+
+**L-B1 early listings: reproduced** (`early_listing.py`). H35 Polymarket US bets by whether Kalshi had a usable quote at entry:
+
+| Reading of "Kalshi quoting" | Not quoting | Quoting |
+|---|---|---|
+| Either of the match's two contracts (used from now on) | 128, +61.1% [+47.0, +76.7], cost 48.0¢, close 64.9¢, 37.6 of 43.9 units | 109, +11.8% [−2.9, +25.8], close 52.6¢ |
+| One contract (matches the review's 142 / 95) | 142, +56.5%, cost 48.6¢, close 64.3¢, 39.0 units | 95, +10.6% [−4.7, +26.8] |
+| Range over all 11 readings tried | 127–163 bets, +49% to +61% | 74–110 bets, +7% to +14%, every CI includes 0 |
+
+- The review's exact +57.2% / +9.3% was not hit, only the same bet counts within 1 point of ROI; the conclusion doesn't depend on it.
+- Of the 128, 82 were on matches Kalshi had listed with an unusable book, 35 listed with no quote yet, 11 never listed. 97 came in the market's first 6 h.
+- Majors: 20 early bets +34.7% [+3.8, +65.5], 39 with Kalshi quoting −0.5%. One-contract reading: 26, +27.3% and 33, −0.9%, as in the review.
+- Counted as 60 looks, as instructed. H42 (strategy 5c) is the pre-registered 2027 test.
+
+**L-B5 faster polling (backtest): not worth it.** Of the 128 early entries, 23.4% had an ask more than 2¢ higher or gone 10 minutes later (review: 27%, on its 142).
+Checking every 2 or 1 minutes with the same delay saves 0.14–0.15¢ per bet (0.20–0.25¢ when entering a minute sooner). In the early group it gains nothing: 35.7–36.6
+units against 37.6 at 10 minutes. The whole track shows +5 to +8 units (43.9 → 49.2–52.4), but on about 20 series that swap in or out, not from better prices. No live poller was built.
+
+**L-A tests.** 23 unit tests pass (`python -m unittest discover tests`). Two dry runs of the live path on archived moments (2026-07-21 and 2026-08-05,
+06:03 UTC) pass, 1 and 8 picks, no duplicate rows. On 2026-12-23 05:34 UTC the new watcher task found the killed update by itself and ran it: 12 of 12 steps, 11.5 minutes.
+The new tables match the old ones except where the sources changed. **Not tested yet:** a real open LoL match market, and a shadow-book row from the live path
+(neither dry run had one; writing and settling are unit-tested).
+
+**L-C backtest corrections** (`asof_preds.py`, `entry_fresh.py --only C`; H35, July–October 2026, report only). The script first reproduces the published 372 bets
+exactly. C1: predictions rebuilt for 250 update times (00:30 and 12:30 UTC) from games finished by then; the fast rebuild equals the plain live code exactly at the
+times compared. C2: the previous match must have ended, plus 5 min. C3: Polymarket US fee 0.11 instead of 0.0695.
+
+| Minor leagues (the rule) | Kalshi | Polymarket US |
+|---|---|---|
+| Before | 135, +21.0% [+9.0, +32.7], +15.45 u, CLV +3.0¢ | 237, +38.1% [+27.7, +48.0], +43.88 u, CLV +10.7¢ |
+| C1 only | 137, +22.4% [+10.7, +33.7], +16.65 u | 240, +38.6% [+28.1, +48.6], +44.25 u |
+| C2 only | 136, +21.3% [+9.6, +32.5], +15.79 u | 236, +38.2% [+27.9, +48.2], +43.66 u |
+| C3 only | not affected | 192, +40.4% [+28.4, +52.4], +37.13 u |
+| **All three** | **137, +23.3% [+11.5, +34.3], +17.36 u, CLV +3.4¢** | **197, +41.7% [+29.6, +53.0], +38.56 u, CLV +10.6¢** |
+| Entered 24–48 h before: before | 62, +12.7% [−3.4, +27.7] | 110, +27.5% [+13.2, +42.3] |
+| Entered 24–48 h before: all three | 59, +13.4% [−3.3, +29.2] | 85, +24.8% [+6.5, +43.0] |
+
+- C1 and C2 were real flaws in the method but change little: the 24–48 h predictions move by 0.003 (median), 0.018 (90%), 0.22 (max).
+- C3 costs Polymarket US 40–45 bets and about 5–7 units; ROI per bet doesn't fall, because the higher fee removes the thinnest edges.
+- Major leagues, all three: Kalshi 41, −12.2% (before 41, −12.3%); Polymarket US 51, +1.4% [−23.7, +26.8] (before 58, +10.1% [−12.6, +33.3]).
+- These runs assume the data is up to date at each update time; blocks by the freshness guard are not included (L-A4).
+- 2027 fee: see strategy 5b. 0.11 applies to app trading below $10,000 per 30 days.

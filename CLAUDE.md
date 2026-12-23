@@ -84,7 +84,10 @@ All commands from the project root in PowerShell, with `$env:PYTHONPATH = "$PWD\
   (`--dry-run` to only print counts, `--include-props` to also log futures/novelty markets).
 - Scheduled runs (registered 2026-12-21 with the user's OK):
   - `lolbot-price-logger`: `scripts\run_price_logger.ps1` (`--include-props`), every 10
-    minutes from 2027-01-02; logs to `logs\price_logger.log`.
+    minutes since 2026-12-22; logs to `logs\price_logger.log`.
+  - `lolbot-update-watch`: `scripts\run_update_watch.ps1` -> `python -m lolbot.watch`, every 10
+    minutes since 2026-12-23: reruns a failed or killed daily update, short update after a finished
+    match. Log `logs\update_watch.log`.
   - `lolbot-daily-update`: `scripts\update_daily.ps1` -> `python -m lolbot.daily`, 07:30 and
     19:30 local. Problems go to `logs\ERRORS.txt` and `data\status\last_run.json`.
   - `lolbot-paper-picks` (registered 2026-12-22): `scripts\run_paper_picks.ps1`, every 10 minutes

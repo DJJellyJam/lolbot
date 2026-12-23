@@ -39,6 +39,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from lolbot.fsio import write_parquet
 from lolbot.leaguepedia import cargo
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -101,7 +102,7 @@ def _save(name: str, df: pd.DataFrame, key: list[str]) -> None:
     if f.exists():
         df = pd.concat([pd.read_parquet(f), df], ignore_index=True)
     df = df.drop_duplicates(key, keep="last").sort_values(["DateTime_UTC", "GameId"])
-    df.to_parquet(f, index=False)
+    write_parquet(df, f)
 
 
 def fetch(since: str, until: str | None = None, chunk_days: int = 3) -> None:
@@ -374,7 +375,7 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
     else:
         print(f"bridge: no Leaguepedia games after {after:%Y-%m-%d %H:%M} missing from OE")
     if write:
-        (out if len(out) else pd.DataFrame({"gameid": pd.Series(dtype=str)})).to_parquet(LP / "bridge_raw.parquet", index=False)
+        write_parquet(out if len(out) else pd.DataFrame({"gameid": pd.Series(dtype=str)}), LP / "bridge_raw.parquet")
     return out
 
 

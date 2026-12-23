@@ -1,5 +1,5 @@
 # Runs one price-logger snapshot (Kalshi, Polymarket, Polymarket US, with order-book depth
-# for markets starting within 48 h). Windows Task Scheduler calls this every 10 minutes.
+# from the first run that sees a match market). Windows Task Scheduler calls this every 10 minutes.
 # Output is appended to logs\price_logger.log.
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot

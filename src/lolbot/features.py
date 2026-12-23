@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from lolbot.fsio import write_parquet
+
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 
@@ -161,7 +163,7 @@ def build(hybrid_preds: pd.DataFrame | None = None) -> pd.DataFrame:
     df = df.merge(hp, on="gameid", how="left").copy()
     df["diff_rating"] = df["s_blue"] - df["s_red"]
     df = df.sort_values(["date", "gameid"]).reset_index(drop=True)
-    df.to_parquet(PROC / "game_features.parquet", index=False)
+    write_parquet(df, PROC / "game_features.parquet")
     print(f"game_features: {len(df):,} games, {df.shape[1]} columns")
     return df
 

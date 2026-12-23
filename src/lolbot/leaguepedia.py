@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from lolbot.fsio import write_parquet
+
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "data" / "leaguepedia"
 API = "https://lol.fandom.com/api.php"
@@ -145,7 +147,7 @@ def roster_changes(since: str) -> pd.DataFrame:
 
 def schedule(since: str, until: str | None = None) -> pd.DataFrame:
     w = f"DateTime_UTC >= '{since}'" + (f" AND DateTime_UTC < '{until}'" if until else "")
-    rows = cargo("MatchSchedule", "Team1,Team2,DateTime_UTC,BestOf,OverviewPage,Winner,Team1Score,Team2Score,MatchId",
+    rows = cargo("MatchSchedule", "Team1,Team2,DateTime_UTC,BestOf,OverviewPage,Winner,Team1Score,Team2Score,MatchId,FF,IsNullified",
                  where=w, order_by="DateTime_UTC")
     df = pd.DataFrame(rows).rename(columns={"DateTime UTC": "start", "OverviewPage": "tournament"})
     df = df.drop(columns=[c for c in df.columns if c.endswith("__precision")])
@@ -197,10 +199,10 @@ def main(argv=None) -> int:
     ap.add_argument("--year", type=int, default=2027)
     a = ap.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
-    if a.what == "recent":  # daily: last few days of results + next days of schedule
+    if a.what == "recent":  # last 10 days of results (as far back as the daily scoreboards) + next days
         now = pd.Timestamp.now(tz="UTC")
-        df = schedule((now - pd.Timedelta(days=4)).strftime("%Y-%m-%d"), (now + pd.Timedelta(days=4)).strftime("%Y-%m-%d"))
-        df.to_parquet(OUT / "schedule_recent.parquet", index=False)
+        df = schedule((now - pd.Timedelta(days=10)).strftime("%Y-%m-%d"), (now + pd.Timedelta(days=4)).strftime("%Y-%m-%d"))
+        write_parquet(df, OUT / "schedule_recent.parquet")
         print(f"recent schedule: {len(df):,} matches, {df['Winner'].notna().sum() if len(df) else 0} with results")
         return 0
     if a.what == "coaches":

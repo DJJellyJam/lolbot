@@ -23,6 +23,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from lolbot.fsio import write_parquet
+
 ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = ROOT / "data" / "oracles_elixir"
 OUT_DIR = ROOT / "data" / "processed"
@@ -91,9 +93,9 @@ def build_team_games(raw: pd.DataFrame) -> pd.DataFrame:
     t = raw[raw["position"] == "team"].copy()
     t["team_key"] = _key(t["teamid"], t["teamname"], t["gameid"] + ":" + t["side"].astype(str))
     # Keep only games with exactly one Blue and one Red row and exactly one winner.
-    g = t.groupby("gameid")
-    ok = (g["side"].transform(lambda s: sorted(s.tolist()) == ["Blue", "Red"])
-          & (g["result"].transform("sum") == 1))
+    g = t.assign(blue=t["side"] == "Blue", red=t["side"] == "Red").groupby("gameid")
+    ok = ((g["blue"].transform("sum") == 1) & (g["red"].transform("sum") == 1)
+          & (g["side"].transform("size") == 2) & (g["result"].transform("sum") == 1))
     dropped = t.loc[~ok, "gameid"].nunique()
     t = t[ok].drop_duplicates(["gameid", "side"])
     # Opponent's own stats as opp_* (stats already named opp_* are mirrors; skip them).
@@ -220,9 +222,10 @@ def main() -> int:
     games = build_games(tg, pg)
     series = build_series(games)
     tg = tg.merge(games[["gameid", "series_id"]], on="gameid", how="left")
-    for name, df in (("team_games", tg), ("player_games", pg), ("games", games), ("series", series)):
+    # games last: the live freshness guard reads it, so it must never be ahead of the other tables.
+    for name, df in (("team_games", tg), ("player_games", pg), ("series", series), ("games", games)):
         path = OUT_DIR / f"{name}.parquet"
-        df.to_parquet(path, index=False)
+        write_parquet(df, path)
         print(f"  wrote {path} ({len(df):,} rows)")
     return 0
 

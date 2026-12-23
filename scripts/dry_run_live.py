@@ -50,6 +50,9 @@ def fake_get(url, params=None):
             out.append({**m, "status": "active", "result": "", "yes_bid_dollars": None if q is None or np.isnan(q.bid) else f"{q.bid:.4f}",
                         "yes_ask_dollars": None if q is None or np.isnan(q.ask) else f"{q.ask:.4f}"})
         return {"markets": out, "cursor": ""}
+    if url.endswith("/orderbook"):  # made-up sizes: 100 at the quote, 50 a cent worse, 25 two cents worse
+        q = last(kq, "ticker", url.rsplit("/", 2)[1]); c = lambda b: [[f"{b - i / 100:.4f}", f"{100 / 2 ** i:.2f}"] for i in range(3)]
+        return {"orderbook_fp": {"yes_dollars": c(q.bid), "no_dollars": c(1 - q.ask)}}
     if "kalshi" in url:
         return {"market": final[url.rsplit("/", 1)[1]]}
     if url.endswith("/v1/events"):
@@ -60,6 +63,9 @@ def fake_get(url, params=None):
     if what == "bbo":
         q = last(uq, "market", slug)
         return {"marketData": {} if q is None else {"bestAsk": {"value": f"{q.yes_ask:.4f}"}, "bestBid": {"value": f"{1 - q.no_ask:.4f}"}}}
+    if what == "book":
+        q = last(uq, "market", slug); v = lambda x, s: [{"px": {"value": f"{x + s * i / 100:.4f}"}, "qty": f"{100 / 2 ** i:.2f}"} for i in range(3)]
+        return {"marketData": {"bids": v(1 - q.no_ask, -1), "offers": v(q.yes_ask, 1)}}
     for k in ("settlement", "settlement_bo2"):
         f = MK / f"cache/polyus/{k}/{slug}.json"
         if f.exists():
@@ -71,7 +77,7 @@ tmp = Path(tempfile.mkdtemp(prefix="lolbot_dry_"))
 (tmp / "data").mkdir(); shutil.copytree(LP, tmp / "data/leaguepedia"); (tmp / "paper").mkdir()
 shutil.copy("data/paper/strategy.json", tmp / "paper/strategy.json")
 sc = pd.read_parquet(LP / "schedule.parquet"); sc["start"] = pd.to_datetime(sc.start, utc=True)
-sc = sc[(sc.start >= NOW[0].floor("D") - pd.Timedelta(days=4)) & (sc.start < NOW[0].floor("D") + pd.Timedelta(days=4))].copy()
+sc = sc[(sc.start >= NOW[0].floor("D") - pd.Timedelta(days=10)) & (sc.start < NOW[0].floor("D") + pd.Timedelta(days=4))].copy()
 sc.loc[sc.start > NOW[0] - pd.Timedelta(hours=3), ["Winner", "Team1Score", "Team2Score"]] = None  # not played yet
 if a.force_bo2:
     sc.loc[(sc.Team1 == a.force_bo2) | (sc.Team2 == a.force_bo2), "BestOf"] = "2"
@@ -126,6 +132,16 @@ check("model agrees with the archived live predictions", len(d) == 0 or d.median
 lines = lambda n: [json.loads(x) for x in (tmp / "paper" / n).read_text(encoding="utf-8").splitlines()] if (tmp / "paper" / n).exists() else []
 pk = lines("picks.jsonl"); keys = [(x["venue"], x["event"]) for x in pk]
 check("one pick per venue and series over repeated runs", len(keys) == len(set(keys)), f"{len(keys)} logged")
+cons = lines("considered.jsonl"); ck = [(x["kind"], x["venue"], x["event"] if x["kind"] == "pick" else x["market"] + x["team"]) for x in cons]
+check("considered.jsonl has no duplicates over repeated runs", len(ck) == len(set(ck)), f"{len(ck)} rows, {sum(x['kind'] == 'pick' for x in cons)} picks")
+w = r[(r.lead_h >= 5.5) & (r.lead_h < 6.5)]
+check("every series 5.5-6.5 h ahead is logged once", len(w) <= sum(x["kind"] == "all_series" for x in cons), f"{len(w)} rows in the window at the first run")
+new = ("kalshi_live", "kalshi_mid", "market_age_h", "price", "usd_0c", "usd_1c", "usd_2c")
+check("picks carry the part L fields", all(k in x for x in pk for k in new) and all(x["usd_0c"] is not None for x in pk))
+check("dollars at the signal price", all(abs(x["usd_0c"] - 100 * x["price"]) < 0.6 and x["usd_0c"] < x["usd_1c"] < x["usd_2c"] for x in pk))
+check("kalshi_live agrees with the Kalshi quotes", all(x["kalshi_live"] for x in pk if x["venue"] == "kalshi"), f"Polymarket US picks with Kalshi quoting: {sum(bool(x['kalshi_live']) for x in pk if x['venue'] == 'polyus')} of {sum(x['venue'] == 'polyus' for x in pk)}")
+sh = lines("shadow_picks.jsonl")
+check("shadow book: majors only, never a pick", all(x["major"] and not x["pick"] and x["venue"] == "polyus" for x in sh), f"{len(sh)} rows {[x['book'] for x in sh]}")
 L.settle(); s = lines("settled.jsonl")
 check("every pick settles", len(s) == len(pk), f"{len(s)} of {len(pk)}")
 won = {m: (final[m]["result"] == "yes") for m in final}

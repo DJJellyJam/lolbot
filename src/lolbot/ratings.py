@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
+from lolbot.fsio import write_parquet
 from lolbot.elo import TEST_START, VALID, _window
 from lolbot.evaluate import MAJOR_LEAGUES, calibration_table, scores, series_prob
 
@@ -267,8 +268,8 @@ def main(argv=None) -> int:
     print("\nCalibration (test, game level):")
     print(calibration_table(test["blue_win"], test["p_blue"]).to_string())
 
-    preds.to_parquet(PROC / "hybrid_game_preds.parquet", index=False)
-    sp.to_parquet(PROC / "hybrid_series_preds.parquet", index=False)
+    write_parquet(preds, PROC / "hybrid_game_preds.parquet")
+    write_parquet(sp, PROC / "hybrid_series_preds.parquet")
     if not a.no_tune:
         grid.to_csv(PROC / "hybrid_tuning.csv", index=False)
     print(f"\nSaved predictions to {PROC}")

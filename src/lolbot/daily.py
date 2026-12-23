@@ -1,10 +1,16 @@
 """Daily data update (read-only; never trades). Windows Task Scheduler runs it via
 scripts/update_daily.ps1 (task "lolbot-daily-update").
 
+Before the first step it waits for the network (a woken laptop has none for a while), and steps that
+download are retried with growing pauses. An update that still failed, or was killed (sleep, shutdown),
+is run again by lolbot.watch (task "lolbot-update-watch"). --quick is the short version the watcher
+runs when a match has just finished: scoreboards -> bridge rows -> processed tables.
+
 Each step runs as its own process, so one failure never stops the rest. Every run writes:
   logs/daily/YYYY-MM-DD.log   full output of every step
   logs/daily_runs.log         one line per step: time, step, exit code, seconds
   data/status/last_run.json   step results and freshness checks (machine-readable)
+  data/status/update_state.json   running / ok / failed / offline, so a killed run is noticed
   logs/ERRORS.txt             written when a step failed or data is stale, with what to do;
                               deleted after a clean run
 
@@ -14,6 +20,7 @@ roster moves and schedule -> team identity -> Polymarket US history -> paper pic
 settle paper picks.
 
     python -m lolbot.daily            # full run
+    python -m lolbot.daily --quick    # only what a newly finished match needs
     python -m lolbot.daily --checks   # freshness checks only
 """
 from __future__ import annotations
@@ -21,13 +28,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+
+from lolbot.fsio import write_json
 
 ROOT = Path(__file__).resolve().parents[2]
 LOGS = ROOT / "logs"
@@ -39,11 +50,99 @@ PY = sys.executable
 OE_STALE_H = 72          # newest OE game older than this while Leaguepedia shows newer games
 DATA_STALE_H = 36        # newest game in processed tables (OE + bridge) behind Leaguepedia
 PRICES_STALE_H = 1       # newest price snapshot, once the logger has started
-PRICE_LOGGER_START = "2027-01-02"
+PRICE_LOGGER_START = "2026-12-23"
+
+STATE = STATUS / "update_state.json"
+NET_HOSTS = ("www.googleapis.com", "lol.fandom.com")   # what the critical downloads need
+NET_WAIT_S = 1800                 # wait this long for the network before giving up
+RETRY_WAITS_S = (30, 120, 300)    # pauses before the 2nd, 3rd and 4th try of a download step
+NETWORK_STEPS = ("OE download", "Leaguepedia scoreboards", "Leaguepedia roster", "Leaguepedia schedule",
+                 "Leaguepedia season", "Polymarket US history")
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def online(hosts=NET_HOSTS, timeout: float = 5) -> bool:
+    """Name lookup and a connection to every host the downloads need."""
+    for h in hosts:
+        try:
+            socket.create_connection((h, 443), timeout=timeout).close()
+        except OSError:  # includes getaddrinfo failures
+            return False
+    return True
+
+
+def wait_for_network(max_wait: float = NET_WAIT_S, check=online, sleep=time.sleep, clock=time.time) -> bool:
+    """True once the network works; False after max_wait seconds without it."""
+    t0, pause = clock(), 5.0
+    while not check():
+        if clock() - t0 >= max_wait:
+            return False
+        sleep(pause)
+        pause = min(pause * 1.5, 60)
+    return True
+
+
+@contextmanager
+def update_lock():
+    """Yields True when no other update runs. Windows drops the lock if the process is killed."""
+    import msvcrt
+    STATUS.mkdir(parents=True, exist_ok=True)
+    f = open(STATUS / "update.lock", "a+")
+    try:
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    finally:
+        f.close()
+
+
+def read_state() -> dict:
+    try:
+        return json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def set_state(kind: str, **kw) -> None:
+    s = read_state()
+    s[kind] = {**s.get(kind, {}), **kw}
+    write_json(s, STATE, indent=1)
+
+
+def run_retry(name: str, args: list[str], log, waits=RETRY_WAITS_S, step=None, wait_net=wait_for_network,
+              sleep=time.sleep) -> dict:
+    """run_step, tried again after each pause while a download step fails."""
+    step = step or run_step
+    res = step(name, args, log)
+    if not name.startswith(NETWORK_STEPS):
+        return res
+    for i, w in enumerate(waits, 2):
+        if res["exit"] == 0:
+            break
+        log.write(f"  {name} failed; try {i} of {len(waits) + 1} in {w}s\n")
+        log.flush()
+        sleep(w)
+        wait_net()
+        res = {**step(name, args, log), "tries": i}
+    return res
+
+
+def quick_steps(now: datetime) -> list[tuple[str, list[str], bool]]:
+    since = (now - pd.Timedelta(days=3)).strftime("%Y-%m-%d")
+    return [("Leaguepedia scoreboards", ["lolbot.lp_bridge", "fetch", "--since", since], True),
+            ("Leaguepedia bridge rows", ["lolbot.lp_bridge", "rows"], True),
+            ("processed tables", ["lolbot.data"], True)]
 
 
 def run_step(name: str, args: list[str], log, timeout: int = 3600) -> dict:
@@ -206,25 +305,56 @@ def write_status(results: list[dict], checks: list[dict], crit: set[str]) -> int
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--checks", action="store_true", help="freshness checks only")
+    ap.add_argument("--quick", action="store_true", help="only scoreboards, bridge rows and processed tables")
     ap.add_argument("--skip", nargs="*", default=[], help="step names to skip (prefix match)")
     a = ap.parse_args(argv)
     (LOGS / "daily").mkdir(parents=True, exist_ok=True)
-    now = _now()
+    if a.checks:
+        return write_status([], freshness(), set())
+    kind = "quick" if a.quick else "full"
+    with update_lock() as mine:
+        if not mine:
+            print("another update is running; nothing to do")
+            return 0
+        now = _now()
+        set_state(kind, state="running", started=f"{now:%Y-%m-%dT%H:%M:%SZ}", pid=os.getpid(), finished=None)
+        code = 1
+        try:
+            code = _update(kind, now, a.skip)
+        finally:  # a kill (shutdown) skips this: the state stays "running" and the watcher sees it
+            if read_state().get(kind, {}).get("state") == "running":
+                set_state(kind, state="ok" if code == 0 else "failed")
+            set_state(kind, finished=f"{_now():%Y-%m-%dT%H:%M:%SZ}")
+        return code
+
+
+def _update(kind: str, now: datetime, skip: list[str]) -> int:
+    """0 when every critical step worked (data that is stale or a side step that failed is reported in
+    ERRORS.txt, but running the update again would not help)."""
+    if not wait_for_network():
+        set_state(kind, state="offline")
+        ERRORS.write_text(f"lolbot {kind} update {now:%Y-%m-%dT%H:%M:%SZ}: ERROR: no network for {NET_WAIT_S // 60} minutes. "
+                          "The update runs again by itself (task lolbot-update-watch).\n", encoding="utf-8")
+        print("no network; update not started")
+        return 1
     results, crit = [], set()
-    if not a.checks:
-        with open(LOGS / "daily" / f"{now:%Y-%m-%d}.log", "a", encoding="utf-8") as log:
-            for name, args, critical in steps(now):
-                if any(name.startswith(s) for s in a.skip):
-                    continue
-                if critical:
-                    crit.add(name)
-                results.append(run_step(name, args, log))
-    return write_status(results, freshness(), crit)
+    with open(LOGS / "daily" / f"{now:%Y-%m-%d}.log", "a", encoding="utf-8") as log:
+        for name, args, critical in (quick_steps(now) if kind == "quick" else steps(now)):
+            if any(name.startswith(s) for s in skip):
+                continue
+            if critical:
+                crit.add(name)
+            results.append(run_retry(name, args, log))
+    if kind == "full":
+        write_status(results, freshness(), crit)
+    bad = [r["step"] for r in results if r["exit"] != 0 and r["step"] in crit]
+    print(f"{kind} update {'FAILED: ' + ', '.join(bad) if bad else 'OK'} at {_now():%Y-%m-%dT%H:%M:%SZ}")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
     from lolbot.runs import track
     if "--checks" in sys.argv:
         sys.exit(main())
-    with track("daily-update"):
+    with track("update-quick" if "--quick" in sys.argv else "daily-update"):
         sys.exit(main())

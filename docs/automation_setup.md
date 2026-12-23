@@ -108,13 +108,16 @@ You can delete or reset the bot password on the same page at any time.
 
 | Task Scheduler task | When | What |
 |---|---|---|
-| `lolbot-daily-update` | Daily at 07:30 and 19:30 local time | `scripts\update_daily.ps1` runs `python -m lolbot.daily`. Steps: OE download (Drive API, then public link) → Leaguepedia scoreboards for the last 10 days → bridge rows (Leaguepedia games OE doesn't have yet, in OE format) → processed tables, ratings and features → roster moves and schedule → 2027 team identity → next season's tournaments and rosters (weekly) → Polymarket US price history → settlement of paper picks. In January the new year's OE file is optional (a warning until OE starts it). |
+| `lolbot-daily-update` | Daily at 07:30 and 19:30 local time | `scripts\update_daily.ps1` runs `python -m lolbot.daily`. Steps: OE download (Drive API, then public link) → Leaguepedia scoreboards for the last 10 days → bridge rows (Leaguepedia games OE doesn't have yet, in OE format) → processed tables, ratings and features → roster moves and schedule → 2027 team identity → next season's tournaments and rosters (weekly) → Polymarket US price history → settlement of paper picks. In January the new year's OE file is optional (a warning until OE starts it). It first waits up to 30 minutes for the network, and tries each failed download up to 4 times (30 s, 2 min, 5 min apart). |
+| `lolbot-update-watch` | Every 10 minutes from 2026-12-23 | `scripts\run_update_watch.ps1` runs `python -m lolbot.watch`: runs the daily update again when it failed, was killed (sleep, shutdown) or never ran (20 minutes apart, from the 4th try 3 hours apart); otherwise, when Leaguepedia shows a finished match the data lacks, a short update (scoreboards → bridge rows → processed tables). Log: `logs\update_watch.log`. |
 | `lolbot-paper-picks` | Every 10 minutes from 2027-01-02 00:03 | `scripts\run_paper_picks.ps1`: Leaguepedia schedule (hourly) → paper picks for matches starting 0.5–48 h from now (half stake beyond 24 h, H35), one pick per venue and series, the first time the edge appears (H27) → settlement (hourly). No orders. Log: `logs\paper_picks.log`. |
-| `lolbot-price-logger` | Every 10 minutes from 2027-01-02 00:00 | `scripts\run_price_logger.ps1 --include-props` takes snapshots of Kalshi, Polymarket and Polymarket US. For markets starting within 48 hours it also records the top 10 order-book levels. |
+| `lolbot-price-logger` | Every 10 minutes since 2026-12-22 | `scripts\run_price_logger.ps1 --include-props` takes snapshots of Kalshi, Polymarket and Polymarket US. On Kalshi and Polymarket US it records the full order book of every LoL match market from the first run that sees it (international Polymarket: top 10 levels within 48 hours of the start). `data\prices\market_index.json` holds when each market was first seen and first had both sides quoted. |
 
 Where to look:
 - `logs\ERRORS.txt` exists only when something failed or data is stale. It says which
   step failed and what to do.
+- `data\status\update_state.json` says whether the last full and short updates are running, ok, failed or offline. A state
+  that stays "running" with nothing running means the update was killed; the watcher then runs it again.
 - `data\status\last_run.json` holds every step's exit code and the freshness checks.
 - `logs\daily\YYYY-MM-DD.log` has the full output of each run. `logs\daily_runs.log` has
   one line per step.
@@ -123,7 +126,7 @@ Where to look:
 Freshness checks during the season:
 - error: the model's newest game (OE plus bridge) is more than 36 hours behind Leaguepedia;
 - warning: OE itself is more than 72 hours behind;
-- error: the newest price snapshot is older than 1 hour (from 2 January).
+- error: the newest price snapshot is older than 1 hour (from 23 December).
 
 The window flashes briefly when a task starts. The tasks run only while you are signed in
 to Windows.
@@ -145,7 +148,7 @@ Checked 2026-12-21. None of these can be used under the project's rules:
 
 ## Sleep and battery (2026-12-22)
 
-All three tasks are set to wake the laptop (`WakeToRun`) and to start and keep running on battery (the
+All tasks are set to wake the laptop (`WakeToRun`) and to start and keep running on battery (the
 user's choice). Windows power settings at that date: plugged in, wake timers on and never sleeps by
 itself; on battery, **wake timers off** and sleep after 3 minutes. So an unplugged sleeping laptop is not
 woken. To allow it: `powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1; powercfg /setactive SCHEME_CURRENT`

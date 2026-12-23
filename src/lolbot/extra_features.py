@@ -19,6 +19,7 @@ import sys
 import numpy as np
 import pandas as pd
 
+from lolbot.fsio import write_parquet
 from lolbot.gbm import INTERNATIONAL
 from lolbot.ratings import PROC
 
@@ -466,7 +467,7 @@ def main(argv=None) -> int:
     games = pd.read_parquet(PROC / "games.parquet")
     for name in (BUILDERS if a.what == "all" else [a.what]):
         df = BUILDERS[name](games)
-        df.to_parquet(PROC / f"extra_features_{name}.parquet", index=False)
+        write_parquet(df, PROC / f"extra_features_{name}.parquet")
         print(f"{name}: {len(df):,} games, columns {[c for c in df.columns if c != 'gameid']}")
         print(df.drop(columns="gameid").describe().round(3).to_string())
     return 0

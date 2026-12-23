@@ -408,7 +408,8 @@ def _get(url, params=None):
         return json.load(r)
 
 
-from lolbot.price_logger import _RULES_RE, kalshi_start  # noqa: E402
+from lolbot.fsio import append_jsonl, read_jsonl  # noqa: E402
+from lolbot.price_logger import _RULES_RE, kalshi_start, parse_kalshi_book, parse_polyus_book  # noqa: E402
 
 
 def open_kalshi() -> pd.DataFrame:
@@ -424,7 +425,7 @@ def open_kalshi() -> pd.DataFrame:
             rows.append({"venue": "kalshi", "market": m["ticker"], "event": m["event_ticker"],
                          "team": m.get("yes_sub_title"), "league_text": mm["league"] if mm else None,
                          "start": start, "bid": float(m.get("yes_bid_dollars") or 0),
-                         "ask": float(m.get("yes_ask_dollars") or 0), "best_of": None})
+                         "ask": float(m.get("yes_ask_dollars") or 0), "best_of": None, "opened": m.get("open_time")})
         cursor = d.get("cursor")
         if not cursor:
             break
@@ -458,7 +459,7 @@ def open_polymarket() -> pd.DataFrame:
                 rows.append({"venue": "polymarket", "market": str(m["id"]), "event": e.get("slug"),
                              "team": outs[0], "opponent": outs[1], "league_text": mm.group(4),
                              "start": start, "p_mkt": px[0], "bid": float(bid) if bid else np.nan,
-                             "ask": float(ask) if ask else np.nan, "best_of": int(mm.group(3))})
+                             "ask": float(ask) if ask else np.nan, "best_of": int(mm.group(3)), "opened": m.get("createdAt")})
         if len(evs) < 50:
             break
         offset += 50
@@ -489,7 +490,7 @@ def open_polyus() -> pd.DataFrame:
                 start = pd.to_datetime(e.get("startTime") or m.get("gameStartTime") or e.get("startDate"), utc=True, errors="coerce")
                 rows.append({"venue": "polyus", "market": m["slug"], "event": e.get("slug"), "team": lo[0],
                              "opponent": sh[0], "league_text": None, "start": start, "bid": bid, "ask": ask,
-                             "p_mkt": (bid + ask) / 2, "best_of": None})
+                             "p_mkt": (bid + ask) / 2, "best_of": None, "opened": m.get("createdAt") or e.get("createdAt")})
         if len(evs) < 50:
             break
         offset += 50
@@ -616,6 +617,102 @@ def simulated_markets(now: pd.Timestamp) -> pd.DataFrame:
                          "sim_won": mt["oe_team_won"]})
 
 
+MAX_SPREAD = 0.15
+
+
+def usable(bid: float, ask: float) -> bool:
+    """Both sides quoted, spread 15c or less (the usable-quote rule of the backtest)."""
+    return bool(pd.notna(bid) and pd.notna(ask) and bid > 0 and 0 < ask < 1 and ask - bid <= MAX_SPREAD)
+
+
+def kalshi_view(kalshi: pd.DataFrame | None, team: str, opp: str, start: pd.Timestamp) -> tuple[bool | None, float | None]:
+    """(is Kalshi quoting this match, its mid for `team`). Either of the match's two contracts counts.
+    kalshi: open Kalshi rows with team_key / opp_key; None = Kalshi could not be read, so unknown."""
+    if kalshi is None:
+        return None, None
+    if kalshi.empty:
+        return False, None
+    near = kalshi[(kalshi["start"] - start).abs() <= pd.Timedelta(hours=12)]
+    for a, b, flip in ((team, opp, False), (opp, team, True)):
+        for q in near[(near["team_key"] == a) & (near["opp_key"] == b)].itertuples(index=False):
+            if usable(q.bid, q.ask):
+                m = (q.bid + q.ask) / 2
+                return True, round(float(1 - m if flip else m), 4)
+    return False, None
+
+
+def busy_matches(sched: pd.DataFrame, now: pd.Timestamp, key) -> list[tuple[frozenset, pd.Timestamp]]:
+    """Matches still to be played or being played: on the schedule from 12 h ago on without a result.
+    (Finished ones are the freshness guard's business.)"""
+    from lolbot.freshguard import finished
+    s = sched[sched["start"] > now - pd.Timedelta(hours=12)]
+    s = s.drop(index=finished(s, now).index)
+    for c in ("FF", "IsNullified"):  # forfeited or annulled: nothing will be played
+        if c in s:
+            s = s[~s[c].astype(str).str.strip().isin(["1", "2", "True"])]
+    return [(frozenset((key(x.Team1), key(x.Team2))), x.start) for x in s.itertuples(index=False)]
+
+
+def is_busy(other: list, team: str, opp: str, start: pd.Timestamp) -> bool:
+    """Does either team have another match before this one?"""
+    return any((team in pr or opp in pr) and pr != frozenset((team, opp)) and st < start - pd.Timedelta(minutes=30)
+               for pr, st in other)
+
+
+def rows_to_log(recs: list[dict], old: list[dict]) -> list[dict]:
+    """New rows for considered.jsonl. Each market side is written once as kind "all_series" (the first
+    run 5.5-6.5 h before the start), and each series' first pick once per venue as kind "pick"."""
+    side = lambda d: ("all_series", d["venue"], d["market"], d["team"])
+    ser = lambda d: ("pick", d["venue"], d.get("event") or d["market"])
+    seen = {(ser if d.get("kind") == "pick" else side)(d) for d in old}
+    out = []
+    for d in recs:
+        if 5.5 <= d["lead_h"] < 6.5 and side(d) not in seen:
+            seen.add(side(d))
+            out.append({"kind": "all_series", **d})
+    for d in sorted((d for d in recs if d["pick"]), key=lambda d: -d["edge"]):
+        if ser(d) not in seen:
+            seen.add(ser(d))
+            out.append({"kind": "pick", **d})
+    return out
+
+
+def first_per_series(recs: list[dict], old: list[dict]) -> list[dict]:
+    """The best-edge record per venue and series that is not in `old` yet."""
+    key = lambda d: (d["venue"], d.get("event") or d["market"])
+    seen, out = {key(d) for d in old}, []
+    for d in sorted(recs, key=lambda d: -d["edge"]):
+        if key(d) not in seen:
+            seen.add(key(d))
+            out.append(d)
+    return out
+
+
+def dollars_within(levels: list, price: float, tick: float) -> float:
+    """Dollars that buy every offer up to price + tick. levels: [price per contract, contracts]."""
+    return round(sum(p * q for p, q in levels if p and q and p <= price + tick + 1e-9), 2)
+
+
+def add_depth(d: dict) -> dict:
+    """Order book at the pick: dollars available at the signal price and within 1c and 2c of it
+    (before fees). Failure is recorded, never raised."""
+    try:
+        if d["venue"] == "polyus":
+            b = parse_polyus_book(_get(f"https://gateway.polymarket.us/v1/markets/{d['market']}/book"))
+            lv = b["asks"] if d["outcome_index"] == 0 else [[1 - p, q] for p, q in b["bids"] if p is not None]
+        elif d["venue"] == "kalshi":
+            b = parse_kalshi_book(_get(f"https://api.elections.kalshi.com/trade-api/v2/markets/{d['route_market']}/orderbook"))
+            side = b["yes_bids"] if d["route"] == "no_opponent" else b["no_bids"]  # a bid for one side offers the other
+            lv = [[1 - p, q] for p, q in side if p is not None]
+        else:
+            return d
+        lv = sorted([p, q] for p, q in lv if p is not None and q)
+        return {**d, "book_best": round(lv[0][0], 4) if lv else None, "book_ts": _clock().isoformat(timespec="seconds"),
+                **{f"usd_{c}c": dollars_within(lv, d["price"], c / 100) for c in (0, 1, 2)}}
+    except Exception as e:  # depth is a measurement, not a condition
+        return {**d, "book_error": str(e)[:200]}
+
+
 def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
           include_openers: bool = False, simulate: str | None = None) -> pd.DataFrame:
     from lolbot.backtest import kalshi_fee
@@ -636,12 +733,13 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     if stale_d > 2:
         print(f"WARNING: Oracle's Elixir data ends {games['date'].max():%Y-%m-%d} ({stale_d:.0f} days ago). "
               f"Refresh it (and rerun lolbot.data / features) before trusting predictions.")
-    mk = []
+    mk, read = [], set()
     sources = (("simulated kalshi", lambda: simulated_markets(now)),) if simulate else (
         ("kalshi", open_kalshi), ("polymarket", open_polymarket), ("polymarket_us", open_polyus))
     for name, fn in sources:
         try:
             mk.append(fn())
+            read.add(name)
         except Exception as e:  # one venue failing must not stop the other
             print(f"{name}: ERROR {e}")
     mk = pd.concat([m for m in mk if len(m)], ignore_index=True) if any(len(m) for m in mk) else pd.DataFrame()
@@ -649,6 +747,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     if mk.empty:
         return mk
     mk["start"] = pd.to_datetime(mk["start"], utc=True, errors="coerce")
+    all_kalshi = mk[mk["venue"] == "kalshi"].copy() if ("kalshi" in read or simulate) else None
     if mk["start"].isna().any():
         print(f"WARNING: {int(mk['start'].isna().sum())} markets without a readable start time (skipped): "
               f"{mk.loc[mk['start'].isna(), 'market'].head(5).tolist()}")
@@ -658,6 +757,9 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     if mk.empty:
         return mk
     idx = team_index(tg, now)
+    if all_kalshi is not None:
+        kp = [map_pair(t, o, idx) for t, o in zip(all_kalshi["team"], all_kalshi["opponent"])]
+        all_kalshi["team_key"], all_kalshi["opp_key"] = [p[0] for p in kp], [p[1] for p in kp]
     pairs = [map_pair(t, o, idx) for t, o in zip(mk["team"], mk["opponent"])]
     mk["team_key"] = [p[0] for p in pairs]
     mk["opp_key"] = [p[1] for p in pairs]
@@ -709,33 +811,26 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     pa = {(a, b): p for a, b, p in zip(pr["team_a"], pr["team_b"], pr["p_series_a"])}
     mk["p_model"] = [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])]
     # Freshness guard: one day of missing results costs +0.0076 series log loss (freshness
-    # staleness test), about twice the roster-lineup gain. Skip a match if Leaguepedia shows
-    # either team played after the last game in our OE data.
-    mk["stale_team"] = False
+    # staleness test), about twice the roster-lineup gain. Per team (part L, 2026-12-23): a finished
+    # Leaguepedia match of either team that is not in our games blocks the match, whatever newer games
+    # other teams have. Busy-team guard (H27): so does another match of either team before this one.
+    mk["stale_team"] = mk["busy_team"] = False
     rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
     if rf.exists() and not simulate:
-        rs = pd.read_parquet(rf)
-        oe_end = games["date"].max()
-        done = rs[rs["Winner"].notna() & (rs["start"] > oe_end) & (rs["start"] < now)]
-        played = {map_team(n, idx)[0] for n in pd.concat([done["Team1"], done["Team2"]]).dropna()} - {None}
-        mk["stale_team"] = mk["team_key"].isin(played) | mk["opp_key"].isin(played)
+        from lolbot.freshguard import bridge_names, covered_fn, missing
+        rs, names, cache = pd.read_parquet(rf), bridge_names(), {}
+        key = lambda n: cache.setdefault(n, names[n] if names.get(n) in idx else map_team(n, idx)[0]) if isinstance(n, str) else None
+        miss = missing(rs, games, key, now, covered_fn())
+        late = (set(miss["k1"]) | set(miss["k2"])) - {None}
+        mk["stale_team"] = mk["team_key"].isin(late) | mk["opp_key"].isin(late)
         if mk["stale_team"].any():
-            print(f"freshness guard: {int(mk['stale_team'].sum())} market rows skipped (a team played after OE data ends)")
-    elif not simulate:
-        print("freshness guard: no data/leaguepedia/schedule_recent.parquet (run `lolbot.leaguepedia recent`)")
-    # Busy-team guard (H27 entry timing, 2026-12-22): picks are made up to 24 h early, and the
-    # model's inputs are valid only if neither team plays another match before this one (the
-    # backtest required no game by either team between the bet and the start).
-    mk["busy_team"] = False
-    if rf.exists() and not simulate:
-        rs = pd.read_parquet(rf)
-        rs = rs[rs["start"] > now - pd.Timedelta(hours=3)]
-        other = [(frozenset(map_team(n, idx)[0] for n in (r.Team1, r.Team2)), r.start) for r in rs.itertuples(index=False)]
-        mk["busy_team"] = [any((tk in pr_ or ok_ in pr_) and pr_ != frozenset((tk, ok_)) and st < s0 - pd.Timedelta(minutes=30)
-                               for pr_, st in other)
-                           for tk, ok_, s0 in zip(mk["team_key"], mk["opp_key"], mk["start"])]
+            print(f"freshness guard: {int(mk['stale_team'].sum())} market rows skipped ({len(miss)} finished matches not in the data)")
+        other = busy_matches(rs, now, key)
+        mk["busy_team"] = [is_busy(other, tk, ok_, s0) for tk, ok_, s0 in zip(mk["team_key"], mk["opp_key"], mk["start"])]
         if mk["busy_team"].any():
             print(f"busy-team guard: {int(mk['busy_team'].sum())} market rows skipped (a team plays another match first)")
+    elif not simulate:
+        print("freshness guard: no data/leaguepedia/schedule_recent.parquet (run `lolbot.leaguepedia recent`)")
     # Season-opener guard: the backtest never bet in a league's first 4 weeks (the rolling
     # rule needs 3 months of history) and on 2026 openers the model lost to the market
     # (log loss 0.654 vs 0.639). Openers are logged but never picked unless asked.
@@ -749,6 +844,10 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # The signal and stake use the YES cost; the entry is booked at the cheaper of the two.
     k_bid = {(e, t): (b, m) for v, e, t, b, m in zip(mk["venue"], mk["event"], mk["team"], mk["bid"], mk["market"])
              if v == "kalshi" and pd.notna(b) and 0 < b < 1}
+    # First time the price logger saw each market, and saw both sides quoted (part L).
+    xf = ROOT / "data" / "prices" / "market_index.json"
+    index = json.loads(xf.read_text(encoding="utf-8")) if xf.exists() else {}
+    hours = lambda s: None if not s else round((now - pd.Timestamp(s)).total_seconds() / 3600, 2)
     out = []
     for r in mk.itertuples(index=False):
         s = strat.get(r.venue)
@@ -772,9 +871,11 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
         for team, p, cost in sides:
             edge = p - cost
             ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
-            pick = bool(edge >= s["min_edge"] and ok_scope and 0.02 < cost < 0.98
-                        and (include_openers or not r.opener) and not r.stale_team and not r.reg_bo5
-                        and not r.busy_team and not r.unconfirmed and not r.bo2)
+            signal = bool(edge >= s["min_edge"] and 0.02 < cost < 0.98 and not r.stale_team and not r.reg_bo5
+                          and not r.busy_team and not r.unconfirmed and not r.bo2)
+            pick = signal and ok_scope and (include_openers or not r.opener)
+            k_live, k_mid = kalshi_view(all_kalshi, r.team_key, r.opp_key, r.start)
+            seen_at = index.get(f"{'polymarket_us' if r.venue == 'polyus' else r.venue}|{r.market}", {})
             # Eighth Kelly, cap 2.5% (halved 2026-12-22: H30, entry timing on Kalshi Jan-Jun, failed;
             # docs/strategy_2027.md section 6).
             frac = min(0.025, max(0.0, 0.125 * edge / (1 - cost))) if pick else 0.0
@@ -787,6 +888,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                 ob, alt_market = k_bid[(r.event, r.opponent)]
                 alt = 1 - ob + float(kalshi_fee(np.array([1 - ob]))[0])
             use_alt = alt is not None and alt < cost - 1e-9
+            price = (1 - ob) if use_alt else (r.ask if team == r.team else 1 - r.bid)
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
                         "event": r.event, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
@@ -801,6 +903,11 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                         "major": r.league in MAJOR_LEAGUES, "unconfirmed": bool(r.unconfirmed),
                         "lead_h": round(float((r.start - now).total_seconds() / 3600), 2),
                         "alt_route_cost": None if alt is None else round(alt, 4),
+                        "price": round(float(price), 4),  # before the fee, at the route that is booked
+                        "kalshi_live": k_live, "kalshi_mid": k_mid if k_mid is None or team == r.team else round(1 - k_mid, 4),
+                        "market_age_h": hours(getattr(r, "opened", None)), "first_seen": seen_at.get("first_seen"),
+                        "first_two_sided": seen_at.get("first_two_sided"),
+                        "shadow": bool(signal and r.venue == "polyus" and r.league in MAJOR_LEAGUES),
                         "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
     res = pd.DataFrame(out)
     if res.empty:
@@ -810,39 +917,52 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                 "stake"]].to_string(index=False))
     if log:
         PAPER.mkdir(parents=True, exist_ok=True)
-        # Runs are every 10 minutes: keep the full record once per match (the run 5.5-6.5 h
-        # before the start, the old fixed-6 h decision) plus every row that is a pick.
-        lead = (pd.to_datetime(res["start"], utc=True) - now).dt.total_seconds() / 3600
-        with open(PAPER / "considered.jsonl", "a", encoding="utf-8") as f:
-            for rec in res[res["pick"] | ((lead >= 5.5) & (lead < 6.5) & (now.minute < 10))].to_dict("records"):
-                f.write(json.dumps(rec) + "\n")
+        # NaN is not valid JSON
+        recs = [{k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in d.items()} for d in res.to_dict("records")]
         # One pick per venue and series (event): the first time the edge appears is the bet
         # (H27 entry timing); later runs never add a second bet on the same series.
-        pf = PAPER / "picks.jsonl"
-        key = lambda d: (d["venue"], d.get("event") or d["market"])
-        seen = {key(d) for d in (json.loads(x) for x in pf.read_text(encoding="utf-8").splitlines() if x.strip())} if pf.exists() else set()
-        n_new = 0
-        with open(pf, "a", encoding="utf-8") as f:
-            for rec in res[res["pick"]].sort_values("edge", ascending=False).to_dict("records"):
-                if key(rec) in seen:
-                    continue
-                seen.add(key(rec))
-                f.write(json.dumps(rec) + "\n")
-                n_new += 1
-        print(f"logged {n_new} new paper picks ({int(res['pick'].sum()) - n_new} already logged) -> {pf} (no orders placed)")
+        pf, cf, sf_ = PAPER / "picks.jsonl", PAPER / "considered.jsonl", PAPER / "shadow_picks.jsonl"
+        new = [add_depth(d) for d in first_per_series([d for d in recs if d["pick"]], read_jsonl(pf))]
+        append_jsonl(pf, new)
+        depth = {(d["venue"], d["market"], d["team"]): d for d in new}
+        recs = [depth.get((d["venue"], d["market"], d["team"]), d) for d in recs]
+        append_jsonl(cf, rows_to_log(recs, read_jsonl(cf)))
+        # Shadow book (part L, B4; never a pick): the same rule for major leagues on Polymarket US, first
+        # edge per series. "major_early" = Kalshi not quoting; openers are logged too, flagged `opener`.
+        book = {False: "major_early", True: "major_kalshi_live", None: "major_kalshi_unknown"}
+        shadow = [add_depth({"book": book[d["kalshi_live"]], **d}) for d in
+                  first_per_series([d for d in recs if d["shadow"]], read_jsonl(sf_))]
+        append_jsonl(sf_, shadow)
+        print(f"logged {len(new)} new paper picks ({int(res['pick'].sum()) - len(new)} already logged) -> {pf}; "
+              f"{len(shadow)} new shadow picks (no orders placed)")
     return res
 
 
-def settle() -> None:
-    """Fill in results for logged paper picks from public market data."""
-    f = PAPER / "picks.jsonl"
+def group_lines(rows: list[dict]) -> list[str]:
+    """Settled rows by venue and by whether Kalshi was quoting at the pick; openers apart (strategy 4, 5d)."""
+    names = {True: "Kalshi quoting", False: "Kalshi not quoting (early)", None: "Kalshi unknown"}
+    by: dict = {}
+    for d in rows:
+        k = (d["venue"], names[d.get("kalshi_live")], bool(d.get("opener")))
+        by.setdefault(k, []).append(d)
+    out = []
+    for (venue, live, opener), g in sorted(by.items()):
+        cost, won = sum(d["cost"] for d in g), sum(d["won"] for d in g)
+        usd = sorted(d.get("usd_1c") or 0 for d in g)  # an unreadable book counts as no size
+        out.append(f"  {venue} | {live}{' | season opener' if opener else ''}: {len(g)}, flat-stake ROI {(won - cost) / cost:+.1%}, "
+                   f"median ${usd[len(usd) // 2]:.0f} within 1c, {sum(u >= 50 for u in usd) / len(g):.0%} with $50 or more")
+    return out
+
+
+def settle(name: str = "picks", out: str = "settled") -> None:
+    """Fill in results for logged paper picks (or the shadow book) from public market data."""
+    f = PAPER / f"{name}.jsonl"
     if not f.exists():
-        print("no paper picks yet")
+        print(f"no paper {name} yet")
         return
-    picks_ = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
-    done_f = PAPER / "settled.jsonl"
-    done = {(d["market"], d["team"], d["ts"]) for d in
-            (json.loads(x) for x in done_f.read_text(encoding="utf-8").splitlines() if x.strip())} if done_f.exists() else set()
+    picks_ = read_jsonl(f)
+    done_f = PAPER / f"{out}.jsonl"
+    done = {(d["market"], d["team"], d["ts"]) for d in read_jsonl(done_f)}
     new = []
     for p in picks_:
         if (p["market"], p["team"], p["ts"]) in done:
@@ -869,15 +989,13 @@ def settle() -> None:
             print(f"  {p['market']}: {e}")
         if won is not None:
             new.append({**p, "won": won, "void": won not in (0.0, 1.0), "pnl_per_contract": won - p["cost"]})
-    if new:
-        with open(done_f, "a", encoding="utf-8") as fh:
-            for d in new:
-                fh.write(json.dumps(d) + "\n")
-    allp = [json.loads(x) for x in done_f.read_text(encoding="utf-8").splitlines() if x.strip()] if done_f.exists() else []
+    append_jsonl(done_f, new)
+    allp = read_jsonl(done_f)
     if allp:
         d = pd.DataFrame(allp)
-        print(f"settled paper picks: {len(d)}, flat-stake ROI {(d['won'] - d['cost']).sum() / d['cost'].sum():+.1%}, "
+        print(f"settled paper {name}: {len(d)}, flat-stake ROI {(d['won'] - d['cost']).sum() / d['cost'].sum():+.1%}, "
               f"won {d['won'].mean():.0%}; staked P&L {(d['stake'] * (d['won'] / d['cost'] - 1)).sum():+.2f}")
+        print("\n".join(group_lines(allp)))
     print(f"{len(new)} newly settled; {len(picks_) - len(allp)} still open")
 
 
@@ -906,12 +1024,16 @@ def main(argv=None) -> int:
             print(f"simulated picks: {len(p)}, won {p['won'].mean():.0%}, flat ROI {(p['won'] - p['cost']).sum() / p['cost'].sum():+.1%}")
     else:
         settle()
+        settle("shadow_picks", "shadow_settled")
     return 0
 
 
 if __name__ == "__main__":
+    from lolbot.daily import online, wait_for_network
     from lolbot.runs import track
     if sys.argv[1:2] == ["picks"] and "--simulate" not in sys.argv:
         with track("paper-picks"):
+            # a laptop that has just woken has no network for a while
+            wait_for_network(120, lambda: online(("api.elections.kalshi.com",)))
             sys.exit(main())
     sys.exit(main())

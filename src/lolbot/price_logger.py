@@ -5,11 +5,15 @@ their public, read-only APIs (no account, no key) and appends one JSON line
 per market to data/prices/YYYY-MM-DD.jsonl (UTC date). Schedule it every
 10 minutes with Windows Task Scheduler (see scripts/run_price_logger.ps1).
 
-Order-book depth (top DEPTH_LEVELS levels per side) is added for markets starting
-within DEPTH_HOURS, one extra request per market:
-  Kalshi        GET /markets/{ticker}/orderbook   (YES bids and NO bids; YES asks = 1 - NO bids)
-  Polymarket    GET clob.polymarket.com/book?token_id=  (outcome 0 token)
-  Polymarket US GET gateway.polymarket.us/v1/markets/{slug}/book  (bids/offers of the long side)
+Order-book depth:
+  Kalshi        GET /markets/orderbooks?tickers=..  every level of every open match market, from
+                the first run that sees it (100 markets per request; YES asks = 1 - NO bids)
+  Polymarket US GET gateway.polymarket.us/v1/markets/{slug}/book  the same, one request per market
+  Polymarket    GET clob.polymarket.com/book?token_id=  top DEPTH_LEVELS levels (outcome 0 token),
+                only for markets starting within DEPTH_HOURS (not a venue the user can trade)
+
+data/prices/market_index.json keeps, per Kalshi and Polymarket US match market, the time this logger
+first saw it (first_seen) and first saw both sides quoted (first_two_sided); each row repeats them.
 
 This script only reads prices. It never places orders.
 
@@ -28,6 +32,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from lolbot.fsio import write_json
 
 UA = {"User-Agent": "lolbot-research/0.1", "Accept": "application/json"}
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,17 +118,50 @@ def _levels(xs, price_key=None, size_key=None):
     return out
 
 
-def _kalshi_depth(ticker: str) -> dict | None:
-    """YES bids and NO bids, best first; a failure leaves depth empty, never the row."""
-    try:
-        time.sleep(DEPTH_PAUSE)
-        ob = get_json(f"{KALSHI_API}/markets/{ticker}/orderbook", {"depth": DEPTH_LEVELS}, retries=1)
-        ob = ob.get("orderbook_fp") or ob.get("orderbook") or {}
-        yes = sorted(_levels(ob.get("yes_dollars")), key=lambda x: -(x[0] or 0))[:DEPTH_LEVELS]
-        no = sorted(_levels(ob.get("no_dollars")), key=lambda x: -(x[0] or 0))[:DEPTH_LEVELS]
-        return {"yes_bids": yes, "no_bids": no}
-    except Exception as e:  # depth is optional
-        return {"error": str(e)[:200]}
+def _side(xs, best_high: bool, **keys) -> list:
+    lv = [x for x in _levels(xs, **keys) if x[0] is not None]
+    return sorted(lv, key=lambda x: -x[0] if best_high else x[0])
+
+
+def parse_kalshi_book(d: dict) -> dict:
+    """Every level, best first. Prices in dollars, sizes in contracts."""
+    ob = d.get("orderbook_fp") or d.get("orderbook") or {}
+    return {"yes_bids": _side(ob.get("yes_dollars"), True), "no_bids": _side(ob.get("no_dollars"), True)}
+
+
+def parse_polyus_book(d: dict) -> dict:
+    """Every level of the long side, best first."""
+    b = d.get("marketData") or {}
+    k = {"price_key": "px", "size_key": "qty"}
+    return {"bids": _side(b.get("bids"), True, **k), "asks": _side(b.get("offers"), False, **k), "state": b.get("state")}
+
+
+def kalshi_books(tickers: list[str]) -> dict[str, dict]:
+    """Full books of many markets, 100 per request; a failed request leaves an error, never a crash."""
+    out = {}
+    for i in range(0, len(tickers), 100):
+        part = tickers[i:i + 100]
+        try:
+            time.sleep(DEPTH_PAUSE)
+            url = f"{KALSHI_API}/markets/orderbooks?" + urllib.parse.urlencode([("tickers", x) for x in part])
+            got = {b.get("ticker"): parse_kalshi_book(b) for b in get_json(url, retries=1).get("orderbooks", [])}
+        except Exception as e:  # depth is optional
+            got = {x: {"error": str(e)[:200]} for x in part}
+        out.update({x: got.get(x, {"error": "not in the response"}) for x in part})
+    return out
+
+
+def update_index(rows: list[dict], index: dict, ts: str) -> dict:
+    """Adds first_seen / first_two_sided to the index and to each Kalshi / Polymarket US match row."""
+    for r in rows:
+        if r["venue"] not in ("kalshi", "polymarket_us") or r.get("market_type") == "futures":
+            continue
+        bid, ask = (r.get("yes_bid"), r.get("yes_ask")) if r["venue"] == "kalshi" else (r.get("best_bid"), r.get("best_ask"))
+        d = index.setdefault(f"{r['venue']}|{r['market']}", {"first_seen": ts, "first_two_sided": None})
+        if d["first_two_sided"] is None and bid and ask and 0 < bid and ask < 1:
+            d["first_two_sided"] = ts
+        r["first_seen"], r["first_two_sided"] = d["first_seen"], d["first_two_sided"]
+    return index
 
 
 def kalshi_snapshot(ts: str) -> list[dict]:
@@ -158,11 +197,13 @@ def kalshi_snapshot(ts: str) -> list[dict]:
                     "close_time": m.get("close_time"),
                     "status": m.get("status"),
                 })
-                if _soon(rows[-1]["start_time"]):
-                    rows[-1]["depth"] = _kalshi_depth(m.get("ticker"))
+                rows[-1]["open_time"] = m.get("open_time")
             cursor = d.get("cursor")
             if not cursor:
                 break
+    books = kalshi_books([r["market"] for r in rows])
+    for r in rows:
+        r["depth"] = books[r["market"]]
     return rows
 
 
@@ -218,14 +259,11 @@ def polymarket_us_snapshot(ts: str, include_props: bool = False) -> list[dict]:
                     "volume": _f(m.get("volume")), "status": m.get("status"),
                     "start_time": m.get("gameStartTime") or e.get("startTime") or e.get("startDate"),
                 }
-                if _soon(row["start_time"]):
+                row["open_time"] = m.get("createdAt") or e.get("createdAt")
+                if mt != "futures":  # every match market, whenever it starts
                     try:
                         time.sleep(DEPTH_PAUSE)
-                        b = get_json(f"{PMUS_API}/v1/markets/{m.get('slug')}/book", retries=1).get("marketData", {})
-                        row["depth"] = {
-                            "bids": sorted(_levels(b.get("bids"), "px", "qty"), key=lambda x: -(x[0] or 0))[:DEPTH_LEVELS],
-                            "asks": sorted(_levels(b.get("offers"), "px", "qty"), key=lambda x: (x[0] or 9))[:DEPTH_LEVELS],
-                            "state": b.get("state")}
+                        row["depth"] = parse_polyus_book(get_json(f"{PMUS_API}/v1/markets/{m.get('slug')}/book", retries=1))
                     except Exception as ex:
                         row["depth"] = {"error": str(ex)[:200]}
                 rows.append(row)
@@ -308,6 +346,15 @@ def main(argv: list[str] | None = None) -> int:
             errors += 1
             print(f"{ts} {name}: ERROR {e}", file=sys.stderr)
 
+    if rows:
+        ix = PRICES_DIR / "market_index.json"
+        try:
+            index = json.loads(ix.read_text(encoding="utf-8")) if ix.exists() else {}
+            index = update_index(rows, index, ts)
+            if not args.dry_run:
+                write_json(index, ix)
+        except Exception as e:  # the snapshot matters more than the index
+            print(f"{ts} market index: ERROR {e}", file=sys.stderr)
     if not args.dry_run and rows:
         PRICES_DIR.mkdir(parents=True, exist_ok=True)
         out = PRICES_DIR / f"{ts[:10]}.jsonl"
@@ -320,8 +367,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from lolbot.daily import online, wait_for_network
     from lolbot.runs import track
     if "--dry-run" in sys.argv:
         sys.exit(main())
     with track("price-logger"):
+        # a laptop that has just woken has no network for a while
+        wait_for_network(120, lambda: online(("api.elections.kalshi.com",)))
         sys.exit(main())
