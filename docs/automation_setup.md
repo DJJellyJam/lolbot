@@ -157,6 +157,7 @@ woken. To allow it: `powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 
   daily update puts gaps in its warnings. Records: `data\status\runs.jsonl`.
 - While a task runs it asks Windows to stay awake; otherwise a woken laptop sleeps again after 2 minutes. On battery Windows can
   still suspend it (on 2026-12-22 one step took 6 hours that way).
-- To avoid missed runs, keep the laptop plugged in. Plugged in, its sleep timer is off and closing the lid does nothing, but it
-  still enters Modern Standby (seen 2026-12-21 and 12-22), so the tasks do depend on the wake setting there;
+- To avoid missed runs, keep the laptop plugged in. Plugged in, its sleep timer is off and closing the lid does nothing, and
+  programs keep running. Windows logs "entering Modern Standby" when the screen turns off after 10 minutes, but on
+  2026-12-22 17:10-18:06 it recorded no actual sleep (event 507: SleepEntered=false);
   unplugged it sleeps after 3 minutes or when the lid closes, and no task can wake it.
