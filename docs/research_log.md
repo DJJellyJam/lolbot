@@ -2020,7 +2020,7 @@ Only counts and quote quality had been looked at. 2026 only: the 2025 price hist
 ### Part M, results of A and B
 
 - **H42 amended** (strategy 5c). The design as asked (interim 99%, final 90%) passes a worthless edge in up to 7.5% of simulated seasons when the best prices have the least money.
-  A stricter interim doesn't help (99.8% still gives up to 6.4% in the 8,000-season runs), so the final read is 94%: at most 4.9%.
+  A stricter interim doesn't help (99.8% still gives up to 7.3%), so the final read is 94%: at most 4.9%.
 - **Season-change monitor.** January shifts: none in 2024 or 2025, only kills per minute in 2026 (+5.0%, z 3.8). S1 (one-year half-life) worsens log loss
   (2026: -0.0012 [-0.0021, -0.0003]) and its trigger never fired: not adopted. S2 (scale the kills model) passes its gate (likelihood +0.0019 and +0.0002, calibration
   error 0.0208 -> 0.0092 and 0.0185 -> 0.0159), but only kills research uses it.

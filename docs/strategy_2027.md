@@ -228,7 +228,7 @@ almost no money behind the best prices. The price test is now weighted by dollar
 | **Final, 100 picks** | (a) **94%** interval entirely above 0 and (b). No pass: **not shown**, early picks stay out of any real-money proposal |
 
 - **Why 94% and not 90% at the end.** Simulated with 2026's early bets (whole match days, 20¢ spread). With 99% / 90% a worthless edge passes in up to 7.5% of
-  cases when the best prices have the least money, above the 6% limit the user set. The final read causes this: with a 99.8% interim bar it is still up to 6.4%. With 99% / 94% it is 2–5%.
+  cases when the best prices have the least money, above the 6% limit the user set. The final read causes this: with a 99.8% interim bar it is still up to 7.3%. With 99% / 94% it is 2–5%.
 
 | True CLV (dollar-weighted) | Passes at 40 | Passes by 100 | Passes by 100 if only just 60% of picks have $50 |
 |---|---|---|---|
