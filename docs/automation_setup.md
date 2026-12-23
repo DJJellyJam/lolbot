@@ -128,6 +128,12 @@ Freshness checks during the season:
 - warning: OE itself is more than 72 hours behind;
 - error: the newest price snapshot is older than 1 hour (from 23 December).
 
+Added in part M (2026-12-23):
+- `data\reports\weekly_YYYY-MM-DD.md`: weekly summary, written by the daily update on Mondays from 2027 (`python -m lolbot.season_report`).
+- `data\reports\FIRST_MARKET.md`: pass/fail note on the first real LoL match market, written by the update watcher.
+- Price files older than 3 days are compressed after a check that the copy reads back the same.
+- `scripts\wake_check.ps1`: shows whether a task really ran while the laptop slept.
+
 The window flashes briefly when a task starts. The tasks run only while you are signed in
 to Windows.
 

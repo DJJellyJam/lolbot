@@ -708,6 +708,7 @@ def add_depth(d: dict) -> dict:
             return d
         lv = sorted([p, q] for p, q in lv if p is not None and q)
         return {**d, "book_best": round(lv[0][0], 4) if lv else None, "book_ts": _clock().isoformat(timespec="seconds"),
+                "ladder": [[round(p, 4), q] for p, q in lv if p <= d["price"] + 0.02 + 1e-9],  # offers up to 2c worse
                 **{f"usd_{c}c": dollars_within(lv, d["price"], c / 100) for c in (0, 1, 2)}}
     except Exception as e:  # depth is a measurement, not a condition
         return {**d, "book_error": str(e)[:200]}
@@ -892,7 +893,8 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
                         "event": r.event, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
-                        "start": r.start.isoformat(), "p_model": round(float(r.p_model if team == r.team else 1 - r.p_model), 4),
+                        "start": r.start.isoformat(), "team_key": r.team_key if team == r.team else r.opp_key,
+                        "opp_key": r.opp_key if team == r.team else r.team_key, "p_model": round(float(r.p_model if team == r.team else 1 - r.p_model), 4),
                         "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
                         "cost": round(float(alt if use_alt else cost), 4), "yes_cost": round(float(cost), 4),
                         "route": "no_opponent" if use_alt else "direct",
@@ -960,12 +962,12 @@ def settle(name: str = "picks", out: str = "settled") -> None:
     if not f.exists():
         print(f"no paper {name} yet")
         return
-    picks_ = read_jsonl(f)
+    picks_ = [d for d in read_jsonl(f) if name != "considered" or d.get("kind") == "all_series"]
     done_f = PAPER / f"{out}.jsonl"
     done = {(d["market"], d["team"], d["ts"]) for d in read_jsonl(done_f)}
     new = []
     for p in picks_:
-        if (p["market"], p["team"], p["ts"]) in done:
+        if (p["market"], p["team"], p["ts"]) in done or (p.get("start") and pd.Timestamp(p["start"]) > _clock()):
             continue
         won = None
         try:
@@ -995,7 +997,8 @@ def settle(name: str = "picks", out: str = "settled") -> None:
         d = pd.DataFrame(allp)
         print(f"settled paper {name}: {len(d)}, flat-stake ROI {(d['won'] - d['cost']).sum() / d['cost'].sum():+.1%}, "
               f"won {d['won'].mean():.0%}; staked P&L {(d['stake'] * (d['won'] / d['cost'] - 1)).sum():+.2f}")
-        print("\n".join(group_lines(allp)))
+        if name != "considered":
+            print("\n".join(group_lines(allp)))
     print(f"{len(new)} newly settled; {len(picks_) - len(allp)} still open")
 
 
@@ -1025,6 +1028,7 @@ def main(argv=None) -> int:
     else:
         settle()
         settle("shadow_picks", "shadow_settled")
+        settle("considered", "considered_settled")  # every series, bet or not (strategy 5a)
     return 0
 
 

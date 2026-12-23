@@ -187,10 +187,16 @@ def steps(now: datetime) -> list[tuple[str, list[str], bool]]:
         # Next season's tournaments and rosters (team identity for rebuilt rosters), weekly.
         *([("Leaguepedia season " + str(season_y), ["lolbot.leaguepedia", "season", "--year", str(season_y)], False)]
           if _older_than(ROOT / "data" / "leaguepedia" / f"tournaments_{season_y}.parquet", 6 * 24) else []),
+        # New schedules (LCK Cup, LPL, LCS): are the competitions and teams known? Read in logs/daily/.
+        *([("next schedules: names", ["lolbot.lp_bridge", "names", "--since", f"{now:%Y-%m-%d}", "--until", f"{now + pd.Timedelta(days=45):%Y-%m-%d}"], False)]
+          if now.weekday() in (0, 3) and now.month in (12, 1, 2) else []),
         ("team identity", ["lolbot.identity"], False),
         ("Polymarket US history", ["lolbot.polyus", "fetch"], False),
         # Paper picks run hourly in their own task (lolbot-paper-picks, 5.5-6.5 h window).
         ("settle paper picks", ["lolbot.live", "settle"], False),
+        # Condense and gzip finished price files; the summary of the season on Mondays (from January 4, 2027).
+        ("price log housekeeping", ["lolbot.season_report", "--compact"], False),
+        *([("weekly summary", ["lolbot.season_report"], False)] if now.astimezone().weekday() == 0 and now.year >= 2027 else []),
     ]
 
 

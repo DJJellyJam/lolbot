@@ -1962,3 +1962,74 @@ times compared. C2: the previous match must have ended, plus 5 min. C3: Polymark
 - Major leagues, all three: Kalshi 41, −12.2% (before 41, −12.3%); Polymarket US 51, +1.4% [−23.7, +26.8] (before 58, +10.1% [−12.6, +33.3]).
 - These runs assume the data is up to date at each update time; blocks by the freshness guard are not included (L-A4).
 - 2027 fee: see strategy 5b. 0.11 applies to app trading below $10,000 per 30 days.
+
+## Part M (2026-12-23): H42 amended, January readiness, major leagues
+
+**Pre-registration, season-change monitor (written before running it).** Data: Oracle's Elixir games only; no market prices.
+- **Read:** January 31, on all games from January 1; same leagues in the previous calendar year (a league needs 20 games now and 50 then; differences
+  are weighted by this year's games, so a changed mix of leagues doesn't count as a shift). z from series, not games. Pooled, and major / minor.
+- **Statistics and the size that matters:** game length (1.0 min), kills per minute (5%), blue-side win rate (3 points), games won by the team ahead in gold at
+  15 minutes (3 points), Bo3 going to game 3 (5 points). A shift = pooled |z| above 3 **and** at least that size.
+- **S1, retraining:** two or more shifts → from February to June the model is trained with a one-year half-life instead of equal weights.
+- **S2, kills model:** a shift in kills per minute → its predictions are scaled by this year's actual / predicted kills so far, shrunk by n / (n + 200).
+- **S3:** a side shift alone changes nothing (live predictions are side-neutral); it is reported.
+- **Validation:** 2024→2025 and 2025→2026, log loss on February–June games. Adopted only if the trigger fired in at least one of the two seasons and the
+  adjustment improves log loss in both, without worse calibration (ECE) overall. Shown for both seasons whether or not the trigger fired.
+
+**Pre-registration, horse race on older prices (one test, reported once whatever it shows).** International Polymarket match winners with prices before 2026. There
+are none for 2024: the history starts in April 2025, about 260 series. Price 6 h before the start (at most 6 h old); model = `trprroster` (last-known lineups with
+roster moves, monthly retraining). Logistic regression of the result on logit(price) and logit(model), no intercept; bootstrap by match day. Overall and minor leagues.
+
+### M1. Repricing between games: registered 2026-12-23, before any result was computed
+
+Only counts and quote quality had been looked at. 2026 only: the 2025 price history (international Polymarket) has a point every 15 minutes to 12 hours.
+
+- **Signal:** game N is over when one side's bid on Kalshi's own map-N market first reaches 97c. The score comes only from these signals, in order; if a
+  game's signal is missing, the rest of that series is left out. Against the game data the signal is a median 0.6 minutes after the true end, but in 10% of games at least
+  3.8 minutes early. Early and wrong signals stay in, as they would live. Series the signals say are decided are left out.
+- **Prices:** Kalshi series winner, 1-minute candles, quote in force at signal + 2, 5, 10 minutes (at most 5 minutes old, spread at most 10c); before the match = 15 minutes
+  before game 1 (at most 30 minutes old). Our history stops 2 hours after the start, so late Bo5 games are thin.
+- **Main test:** logistic regression, no intercept: result on logit(mid after) and logit(mid before). Weight before > 0 = overreaction, < 0 = underreaction. 95% interval, whole match days resampled.
+- **Looks (10, the cap):** 2 min: major, minor, Bo3, Bo5 (4). 5 and 10 min: major, minor (4). Betting rule: Kalshi, Polymarket US (2). Bo3/Bo5 at 5 and 10 minutes would break the cap and are not run.
+- **Verdict:** major and minor at 2 minutes, combined by precision (no extra look): an interval clear of 0. The others only describe.
+- **Known trap:** a noisy or stale price after the game gives a positive weight by itself, so a positive weight alone is not an edge. The betting rule decides that.
+- **Betting rule, no model, no fitted number:** turn the pre-match mid into a constant chance per game, compute the series chance at the current score, and buy either side at
+  the ask 2 minutes after the signal if that chance beats ask + fee (Kalshi taker, Polymarket US 0.11) by at least 5c. First such moment per series, $1 flat. **Pass = at least 50 bets and a 95% interval of
+  the return above 0** (match days resampled). A pass goes to the shadow book only.
+
+**M1 result (run once, 2026-12-23; `scripts/research/between_games.py --results`, `logs/partm_m1.log`).** 95% intervals.
+
+| Kalshi, 2026 | n | weight on price after | weight on price before |
+|---|---|---|---|
+| 2 min, major | 1,399 | 1.22 [1.06, 1.40] | −0.28 [−0.50, −0.06] |
+| 2 min, minor | 1,269 | 1.12 [0.96, 1.32] | +0.06 [−0.16, +0.29] |
+| 2 min, Bo3 | 1,695 | 1.18 [1.05, 1.33] | −0.07 [−0.24, +0.10] |
+| 2 min, Bo5 | 973 | 1.19 [0.98, 1.44] | −0.26 [−0.57, +0.03] |
+| 5 min, major / minor | 1,391 / 1,285 | 1.21 / 1.08 | −0.27 [−0.50, −0.06] / +0.10 [−0.14, +0.30] |
+| 10 min, major / minor | 1,388 / 1,258 | 1.21 / 1.10 | −0.26 [−0.47, −0.03] / +0.09 [−0.15, +0.29] |
+| **Verdict: 2 min, combined** | | | **−0.11 [−0.27, +0.04]: no over- or underreaction shown** |
+
+| Betting rule | Bets | Return | |
+|---|---|---|---|
+| Kalshi | 70 | −4.5% [−32.5, +25.2] | not passed |
+| Polymarket US | 98 | +12.5% [−10.3, +36.9] | not passed |
+
+- Majors lean towards underreaction at all three times, but these are the same matches three times over, one of several splits, and not the registered verdict. No follow-up on 2026 data: the cap is used.
+- Nothing goes to the shadow book. Not covered: Bo3/Bo5 at 5 and 10 minutes (cap), late Bo5 games (history stops at 2 hours), and order sizes (not recorded in 2026).
+
+### Part M, results of A and B
+
+- **H42 amended** (strategy 5c). The design as asked (interim 99%, final 90%) passes a worthless edge in up to 7.5% of simulated seasons when the best prices have the least money.
+  A stricter interim doesn't help (99.8% still gives up to 6.4% in the 8,000-season runs), so the final read is 94%: at most 4.9%.
+- **Season-change monitor.** January shifts: none in 2024 or 2025, only kills per minute in 2026 (+5.0%, z 3.8). S1 (one-year half-life) worsens log loss
+  (2026: -0.0012 [-0.0021, -0.0003]) and its trigger never fired: not adopted. S2 (scale the kills model) passes its gate (likelihood +0.0019 and +0.0002, calibration
+  error 0.0208 -> 0.0092 and 0.0185 -> 0.0159), but only kills research uses it.
+- **Horse race on earlier Polymarket prices (one test).** No match prices exist for 2024; from April 2025 only 77 series. Weight on price 0.79 [0.48, 1.43], on the model -0.17 [-1.36, +0.39];
+  log loss 0.626 vs 0.722. No support for the model, but too small to rule out the 0.36 found in 2026.
+- **January scripts:** `season_report` (weekly summary) replayed on August 2026: passed.
+- **Wake test:** `scripts/wake_check.ps1` finds no task run inside a sleep period yet: not proven.
+- **Late schedules (2026-12-23):** LEC 41 and CBLOL Cup 31 matches posted, all teams known except "TBD". LCK Cup, LPL and LCS Lock-In still not posted; the daily update now rechecks on Mondays and Thursdays until the end of February.
+- **First real market:** `lolbot.first_market`, run by the update watcher, tested on four archived moments. In the August 5-6 replays 1-4 markets were skipped because of
+  unknown team names (e.g. BIG on Polymarket US); such matches are missed, never mispriced.
+
+**Part M look count:** M1 10, August replays 5. Total about **470**.

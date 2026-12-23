@@ -23,6 +23,9 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 | Settlement | $1 / $0; a voided match at the venue's settlement value | same |
 | Sides | the YES side of each team's market | both sides (YES ask or NO ask) |
 
+- **What the backtest says** (July–October 2026, all corrections of part L; the same data has been looked at about 470 times): Kalshi **137 bets,
+  +23.3%** [+11.5, +34.3]; Polymarket US at the 0.11 fee **197 bets, +41.7%** [+29.6, +53.0]. **The expectation for 2027 stays about 0%** on Kalshi, and for Polymarket US as in
+  section 5: these returns come from one good period, sizes were unknown, and January–June 2026 showed no edge.
 - **Model:** `trpr` (live training on all games before the run), calibrated with the
   per-best-of side-neutral Platt fitted on 2024–25 (`trprroster`). Roster moves and patch
   features computed live. No refits of the model's inputs during the season.
@@ -107,7 +110,7 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 
 - **Expectation going in:** Kalshi about 0% per bet, possibly slightly negative (H30 failed:
   January–June showed no edge; July–October's conservative +18.8% may be specific to that
-  period). 2026 market results have been looked at about 455 times. Few bets are expected in
+  period). 2026 market results have been looked at about 470 times. Few bets are expected in
   January–March (Kalshi listed few minor-league matches early in 2026, the opener guard skips
   each league's first 4 weeks), so bets alone can't be judged before the autumn; section 5a uses all
   series for the earlier reads. **Polymarket US: about
@@ -211,17 +214,36 @@ prices could be bought. Nothing is tuned on this split, and the primary rule doe
 **Hypothesis.** Early Polymarket US picks of the primary rule (`kalshi_live` false at the pick, minor leagues) (a) beat the
 closing price and (b) had enough money on offer to matter.
 
+**Amended 2026-12-23 (part M), before any 2027 data exists:** the first version judged price and size separately, so it could pass with
+almost no money behind the best prices. The price test is now weighted by dollars, and one interim read is added.
+
 | | Fixed in advance |
 |---|---|
-| Sample | the first **100** early picks with a closing price; judged **once**, when the 100th has closed, or on October 31, 2027 |
-| (a) price | mean of closing mid − cost (cost includes the fee), 90% CI entirely above 0 |
-| (b) size | at least **60%** of those picks had at least **$50** on offer within 1¢ of the signal price (`usd_1c`) at the pick |
-| Pass | both. Fewer than 100 picks by October 31, or either one missed: **not shown**, and early picks stay out of any real-money proposal |
+| Sample | early picks with a closing price, in the order the matches start. Read at the **40th** (interim) and the **100th** (final), or never: fewer than 100 by October 31, 2027 = not shown |
+| Weight | w = min(`usd_1c`, $100): the dollars on offer up to 1¢ above the signal price, at most $100. Book not readable: w = 0 |
+| Cost | the average fill price for w dollars, walked through the logged book, fee included |
+| (a) price | w-weighted mean of closing mid − cost; bootstrap over whole match days (10,000 draws, fixed seed) |
+| (b) size | at least **60%** of the picks had `usd_1c` of **$50** or more |
+| **Interim, 40 picks** | (a) **99%** interval entirely above 0 and (b). Pass: early picks may go into a pilot proposal to the user. It never permits scaling up. No pass: carry on to 100, no other reads |
+| **Final, 100 picks** | (a) **94%** interval entirely above 0 and (b). No pass: **not shown**, early picks stay out of any real-money proposal |
 
-- 100 picks detect a true +5¢ with 80% power (2026 spread 20¢ per bet). 2026 had 128 in four months.
-- $50: at 100–130 picks a season, less than that per bet is too little money to be worth trading.
-- A pick whose book couldn't be read counts as having no size. Picks with `kalshi_live` empty are in neither group.
-- Reported next to it, no verdict: ROI, dollars at 0¢ and 2¢, market age, and the group with Kalshi quoting.
+- **Why 94% and not 90% at the end.** Simulated with 2026's early bets (whole match days, 20¢ spread). With 99% / 90% a worthless edge passes in up to 7.5% of
+  cases when the best prices have the least money, above the 6% limit the user set. The final read causes this: with a 99.8% interim bar it is still up to 6.4%. With 99% / 94% it is 2–5%.
+
+| True CLV (dollar-weighted) | Passes at 40 | Passes by 100 | Passes by 100 if only just 60% of picks have $50 |
+|---|---|---|---|
+| 0 (false pass) | 0.4–1.2% | 2.9–4.9% | 2.1% |
+| +5¢ | 14–20% | 64–70% | 32% |
+| +10¢ | 61–66% | 100% | 60% |
+| +15¢ | 94–95% | 100% | 64% |
+
+- First number: every pick has $100. Second: the best prices have the least money (median $150; rank correlation about −0.5). The last column is a size exactly at the 60% bar,
+  where the size test fails about half the time whatever the price. `scripts/research/h42_power.py`, 5,000–8,000 seasons each.
+- The unweighted mean CLV and its interval are reported next to each read, without a verdict. Picks with `kalshi_live` empty are in neither group.
+- The code (`lolbot.h42`) stores each read once and shows only the count in between. The monthly group figures stay descriptive.
+- **Reported monthly (A5):** hours before the start each venue lists a match and first quotes both sides, and the share of matches Polymarket US lists and quotes first. 2026, minor leagues,
+  July–October: both listed a median of 42–72 h before; Polymarket US listed first in 53–81% and quoted first in 71–81% of the matches on both venues.
+  If Kalshi starts earlier in 2027, this edge may disappear.
 
 ## 5d. Shadow book: major leagues, early listings (never a pick, no stake)
 
@@ -271,6 +293,9 @@ Bug fixes that make the code do what this file says are allowed and are dated be
 changes which matches are picked, at what price or stake, needs the user's OK.
 
 ## Change log
+
+- 2026-12-23: part M, on the user's instruction. H42 (5c) amended before any 2027 data: dollar-weighted price test at the fill price, interim read at 40 picks,
+  final interval 94%. Section 1 quotes the corrected backtest. Picks also log the book levels within 2¢ and the team keys. **The primary rule is unchanged.**
 
 - 2026-12-23: part L, on the user's instruction after an outside review. **The primary rule (section 1) is unchanged.** Bug fixes in the
   guards: freshness per team instead of one global date (guard 1), a match still being played counts as busy (guard 6).

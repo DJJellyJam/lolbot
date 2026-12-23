@@ -260,6 +260,7 @@ def polymarket_us_snapshot(ts: str, include_props: bool = False) -> list[dict]:
                     "start_time": m.get("gameStartTime") or e.get("startTime") or e.get("startDate"),
                 }
                 row["open_time"] = m.get("createdAt") or e.get("createdAt")
+                row["fee_coefficient"] = _f(m.get("feeCoefficient"))
                 if mt != "futures":  # every match market, whenever it starts
                     try:
                         time.sleep(DEPTH_PAUSE)

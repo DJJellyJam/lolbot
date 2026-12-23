@@ -50,13 +50,19 @@ def fake_get(url, params=None):
             out.append({**m, "status": "active", "result": "", "yes_bid_dollars": None if q is None or np.isnan(q.bid) else f"{q.bid:.4f}",
                         "yes_ask_dollars": None if q is None or np.isnan(q.ask) else f"{q.ask:.4f}"})
         return {"markets": out, "cursor": ""}
+    if "/orderbooks?" in url:
+        import urllib.parse as U
+        return {"orderbooks": [{"ticker": k, **fake_get(f"x/kalshi/markets/{k}/orderbook")} for k in U.parse_qs(U.urlparse(url).query)["tickers"] if last(kq, "ticker", k) is not None]}
     if url.endswith("/orderbook"):  # made-up sizes: 100 at the quote, 50 a cent worse, 25 two cents worse
         q = last(kq, "ticker", url.rsplit("/", 2)[1]); c = lambda b: [[f"{b - i / 100:.4f}", f"{100 / 2 ** i:.2f}"] for i in range(3)]
         return {"orderbook_fp": {"yes_dollars": c(q.bid), "no_dollars": c(1 - q.ask)}}
     if "kalshi" in url:
         return {"market": final[url.rsplit("/", 1)[1]]}
     if url.endswith("/v1/events"):
-        ev = [{**e, "markets": [{**m, "closed": False} for m in e.get("markets") or []]} for e in uev
+        def bbo(s):
+            q = last(uq, "market", s)
+            return {} if q is None else {"bestBidQuote": {"value": f"{1 - q.no_ask:.4f}"}, "bestAskQuote": {"value": f"{q.yes_ask:.4f}"}}
+        ev = [{**e, "markets": [{**m, "closed": False, **bbo(m["slug"])} for m in e.get("markets") or []]} for e in uev
               if T(e["createdAt"]) <= NOW[0] and T(e.get("startTime")) > NOW[0]]
         return {"events": ev[p.get("offset", 0):p.get("offset", 0) + 50]}
     slug, what = url.rsplit("/", 2)[1:]
@@ -91,6 +97,17 @@ def check(name, ok, info=""):
     bad += not ok
     print(f"  {'ok  ' if ok else 'FAIL'} {name} {info}")
 
+
+# The price logger on the same responses, then the first-market check (part M, B2)
+from lolbot import first_market as F, price_logger as PL
+PL.get_json, PL.DEPTH_PAUSE, PL.KALSHI_SERIES = (lambda url, params=None, retries=2: fake_get(url, params)), 0, ["KXLOLGAME"]
+stamp = f"{NOW[0]:%Y-%m-%dT%H:%M:%SZ}"; rows = PL.kalshi_snapshot(stamp) + PL.polymarket_us_snapshot(stamp); PL.update_index(rows, {}, stamp)
+(tmp / "data/prices").mkdir(); (tmp / f"data/prices/{stamp[:10]}.jsonl").write_text("\n".join(json.dumps(x) for x in rows), encoding="utf-8")
+F.ROOT = tmp
+print(F.run(NOW[0], tmp / "data/prices", pd.Timestamp("2026-01-01", tz="UTC"))); fm = json.loads(F.state_file().read_text())
+for v in ("kalshi", "polyus"):
+    for c in fm[v]["stage1"]["checks"]:
+        print(f"    {v}: {'ok' if c['ok'] else 'FAIL'} {c['check']} {c['info'][:150]}")
 
 res = None
 for i in range(a.steps):
@@ -142,10 +159,13 @@ check("dollars at the signal price", all(abs(x["usd_0c"] - 100 * x["price"]) < 0
 check("kalshi_live agrees with the Kalshi quotes", all(x["kalshi_live"] for x in pk if x["venue"] == "kalshi"), f"Polymarket US picks with Kalshi quoting: {sum(bool(x['kalshi_live']) for x in pk if x['venue'] == 'polyus')} of {sum(x['venue'] == 'polyus' for x in pk)}")
 sh = lines("shadow_picks.jsonl")
 check("shadow book: majors only, never a pick", all(x["major"] and not x["pick"] and x["venue"] == "polyus" for x in sh), f"{len(sh)} rows {[x['book'] for x in sh]}")
-L.settle(); s = lines("settled.jsonl")
+NOW[0] += pd.Timedelta(days=4); L.settle(); s = lines("settled.jsonl")
 check("every pick settles", len(s) == len(pk), f"{len(s)} of {len(pk)}")
 won = {m: (final[m]["result"] == "yes") for m in final}
 check("settled result matches the venue", all(bool(x["won"]) == won[x["market"]] for x in s if x["venue"] == "kalshi" and not x["void"]))
+need = lambda v, n: next(c["ok"] for c in fm[v]["stage1"]["checks"] if c["check"].startswith(n))
+check("first-market check sees logger, book, mapping, start, model and cost on both venues",
+      all(need(v, n) for v in ("kalshi", "polyus") for n in ("price logger", "full order", "best offer", "teams mapped", "start time", "model prob", "cost", "guards", "Kalshi quoting")))
 shutil.rmtree(tmp)
 print("\nDRY RUN", "PASSED" if not bad else f"FAILED ({bad} checks)")
 sys.exit(1 if bad else 0)

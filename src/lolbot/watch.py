@@ -148,4 +148,11 @@ def main(argv=None) -> int:
 if __name__ == "__main__":
     from lolbot.runs import track
     with track("update-watch"):
-        sys.exit(main())
+        code = main()
+        if "--dry-run" not in sys.argv:
+            try:
+                from lolbot import first_market
+                print(first_market.run(), flush=True)
+            except Exception as e:  # a check must never stop the watcher
+                print(f"first market check: ERROR {e!r}", flush=True)
+        sys.exit(code)

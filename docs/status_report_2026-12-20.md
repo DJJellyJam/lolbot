@@ -1,39 +1,68 @@
 # lolbot: status report for review
 
-**Date:** 2026-12-23 (twelfth update: part L, outside review; first version 2026-12-20)
-**Looks at 2026 market results so far:** about 455 (kept current in every update; see section 8).
+**Date:** 2026-12-23 (thirteenth update: part M; first version 2026-12-20)
+**Looks at 2026 market results so far:** about 470 (kept current in every update; see section 8).
 **Purpose:** research a model that estimates win probabilities for professional League of Legends matches and compares them with prediction-market prices (Kalshi, Polymarket and Polymarket US), to find betting edges.
 **Status:** research and paper-trading tooling only. No orders have ever been placed. The user plans to trade the 2027 season with real money on Kalshi and Polymarket US; that needs a change to the ground rules and an order layer that doesn't exist yet (section 9).
 
-## Summary (2026-12-23, morning)
+## Summary (2026-12-23, part M)
 
-The outside review (part L) is finished. The primary betting rule is unchanged and everything is paper only.
+**First real LoL match market: not open yet.** The update watcher checks every 10 minutes. When one opens on Kalshi or Polymarket US it writes a pass/fail note
+to `data/reports/FIRST_MARKET.md`, which is repeated at the top of the weekly summary and goes here in the next update.
 
-**Running now**
+The primary betting rule is unchanged and everything is paper only.
 
-| Task | Schedule | Status at 09:20 local |
-|---|---|---|
-| Price logger, full order books | Every 10 minutes | 62 runs since 2026-12-22 23:12, no failures, no gaps over 15 minutes |
-| Update watcher | Every 10 minutes | 60 runs since 2026-12-22 23:22, no failures, no gaps over 15 minutes |
-| Daily update | 07:30 and 19:30 | The 07:30 run on 2026-12-23 started on time and succeeded in about 11 minutes |
-| Paper picks | Every 10 minutes from 2027-01-02 | Not started yet |
+**1. H42, the early-listing test (strategy 5c), amended before any 2027 data**
 
-**Main findings**
-- **Early listings drive Polymarket US:** 37.6 of its 43.9 units came from matches Kalshi wasn't quoting. With Kalshi quoting: +11.8% [−2.9, +25.8], not distinguishable from zero. The money available at those early prices is unknown.
-- **Corrected backtest (July–October 2026):** Kalshi 137 bets, +23.3%; Polymarket US at the 0.11 app fee 197 bets, +41.7%, 38.6 units (before: 43.9). Weak evidence after about 455 looks at the same data.
-- **Freshness guard:** an estimated 10–16% of bets are blocked by late results, and another 13.7% by matches OE never got.
+Price test weighted by dollars (at most $100 a pick, at the real fill price with fee), one interim read at 40 picks (99%), final read at 100 picks.
+Simulated with 2026's spread, chance of passing the whole test:
 
-**Not proven yet**
-- No LoL match market has been open, so the logger and picks haven't run on a real one.
-- The major-league shadow book hasn't logged a match from the live code (writing and settling are unit-tested).
-- No primary picks are expected before February (each league's first 4 weeks are excluded).
+| True CLV | At 40 picks | By 100, final 90% (as asked) | By 100, final 94% (chosen) |
+|---|---|---|---|
+| 0 (false pass) | 0.4–1.2% | 3.1–**7.5%** | 2.1–4.9% |
+| +5¢ | 14–20% | 71–77% | 64–70% |
+| +10¢ | 61–66% | 100% | 100% |
+| +15¢ | 94–95% | 100% | 100% |
 
-**Open points for the user**
-- **Power:** on battery the laptop goes to standby when idle and logging stops (2 h 44 min lost on the evening of 2026-12-22). Plugged in, it stayed awake all night.
-- **By 2027-01-15:** any change to the early-listing test H42 (100 picks; $50 available on 60% of them).
-- **M2 and M3** aren't described anywhere in the project; their content is needed before that work starts.
+- **One change from the instructions:** a stricter interim read doesn't bring false passes under 6%, because the final read causes them. So the final read is 94% instead of 90%. It can still be changed until January 15.
+- The power rows assume the size bar is met comfortably. If only just 60% of picks have $50, the test passes at most about 64% of the time, however good the price.
+- **Who lists first (2026, minor leagues, July–October):** both venues listed a median of 42–72 hours before the start. Polymarket US listed first in 53–81% of the matches on both. Reported monthly in 2027.
 
-**Next:** the rest of the January readiness work, then M1 (repricing between games), then M2 and M3 (section 9, 4b).
+**2. January readiness**
+
+| Item | Status |
+|---|---|
+| Season-change monitor | Done. January 2026 differed only in kills per minute (+5%). Forgetting old games faster made the model slightly worse: not adopted |
+| January–March scripts | Done. Weekly summary file, tested on replayed August 2026 |
+| Earlier Polymarket horse race | Done. Only 77 series, all from 2025 (none exist for 2024). No sign the model adds to the price (weight −0.17 [−1.36, +0.39]); too few to settle it |
+| Wake test | **Not done:** needs the lid closed for 30 minutes with the charger in |
+| Late schedules | **Open:** LCK Cup, LPL and LCS Lock-In aren't posted. LEC and CBLOL Cup are, and their teams are recognised. Rechecked twice a week |
+| First-real-market check | Built, passes on archived markets. Waiting for a real one |
+| Always-on plan | Done: `docs/always_on_plan.md` |
+| Strategy section 1 | Done: 137 bets +23.3%, 197 bets +41.7%, expectation still about 0% |
+
+**3. Always-on plan:** a small home PC (about $230–450 once, $1–2 a month in power) rather than a cloud server (about $40–50 a month, code changes, logins on a rented machine).
+- **Kalshi's API agreement matters already today,** not only for a move. It applies with or without a key: users must be Kalshi members, stored data may only serve their own trading there, and it may not be shared with third parties.
+- **Polymarket US's terms couldn't be read by a tool.** A third party says they bar scraping and bulk downloads without a licence.
+
+**4. M1, repricing between games: no edge found**
+
+| Test (Kalshi, 2 minutes after a game) | Result |
+|---|---|
+| Weight on the pre-match price, all leagues (verdict) | −0.11 [−0.27, +0.04]: neither over- nor underreaction shown |
+| Major leagues / minor leagues | −0.28 [−0.50, −0.06] / +0.06 [−0.16, +0.29] |
+| Betting rule, Kalshi | 70 bets, −4.5% [−32.5, +25.2]: not passed |
+| Betting rule, Polymarket US | 98 bets, +12.5% [−10.3, +36.9]: not passed |
+
+The majors lean towards underreaction at 2, 5 and 10 minutes. That is one split of several on the same matches, so it is a hint and nothing more. Bo3 and Bo5 were split only at 2 minutes, because of the 10-look cap. Nothing goes to the shadow book.
+
+**From the user**
+1. Are you a Kalshi member?
+2. Read polymarket.us/tos, sections 5 and 7. If they forbid this logging, it stops or we ask permission.
+3. The lid test, then `powershell -ExecutionPolicy Bypass -File scripts\wake_check.ps1`.
+4. By January 15: any objection to the 94% final read.
+
+**Next:** M2 (futures) and M3 (fan and region bias).
 
 **What changed in the twelfth update (part L, outside review; 95 new looks; details in the research log):**
 - **Reliability:** updates wait for the network, retry, and are run again when killed; the freshness guard is per team; the logger keeps full order books from first sight and already runs.
