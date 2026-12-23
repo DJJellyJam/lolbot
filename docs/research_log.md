@@ -2055,3 +2055,19 @@ Nothing here changes the live model, the strategy or the scheduled tasks. Code: 
   calibration error not higher. Three finalists are tried, so the chance of a lucky pass is above 5%; a 98.3% interval is shown as well. Passing means **proposed**, nothing more.
 - **Limits:** 8 workers with one thread each at below-normal priority, hard stop 15:45, one failed trial is logged and skipped. The patch features keep using the current ratings.
 - **Leaguepedia history (separate job):** scoreboards 2020-2025 into `data/leaguepedia/history/`, not merged; table of games missing from OE by year and league.
+
+### Results (finished 15:34; report `data/reports/model_search_2026-12-23.md`)
+
+- 2,263 runs, 0 failed: 1,897 screens, 343 full, 23 confirmation runs. 2024-25 opened once. No 2026 results or prices; look count stays about 470.
+- Minor-league log loss, difference to the baseline [90%]:
+
+| Finalist | 2022-23 | 2024-25 | All series, 2024-25 | ECE 2024-25 (baseline 0.0216) |
+|---|---|---|---|---|
+| A single LightGBM | -0.0059 [-0.0075, -0.0042] | -0.0077 [-0.0101, -0.0052] | -0.0086 | 0.0196 |
+| B average (LightGBM + logistic) | -0.0067 [-0.0084, -0.0049] | -0.0091 [-0.0116, -0.0065] | -0.0097 | 0.0195 |
+| C stacking | -0.0062 [-0.0078, -0.0046] | -0.0088 [-0.0113, -0.0063] | -0.0094 | 0.0195 |
+
+- All pass, also at 98.3%. **B is proposed, not adopted**; the user decides before January 15.
+- Luck: best screen -0.0058 against an expected best of -0.0017 (5%: -0.0035) if no setting were better.
+- Leak test: results and stats from 2023-06-14 on scrambled; ratings and form up to the cutoff unchanged (difference exactly 0).
+- OE lacks 3,220 of 52,145 minor-league games in leagues it covers, but only 228 of 15,463 in 2024-25. Player rows: 23 of 72 months stored.

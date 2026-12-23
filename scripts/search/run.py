@@ -297,10 +297,10 @@ def main():
             nbm = {r["id"]: m for m, r in ((x["with_neighbours"], x) for x in state["neighbours"][name])}
             best = min(fulls, key=lambda f: f["minor"] + .5 * (nbm.get(tid(f["cfg"], "screen"), 0) or R.done.get(tid(f["cfg"], "screen"), f)["minor"])) if fulls else None
             c0 = R.done.get(tid(center, "full"))
-            state.setdefault("stages", {})[name] = dict(screens=len(recs), fulls=len(fulls), best=best and best["minor"], centre=c0 and c0["minor"], cfg=best and best["cfg"])
+            state.setdefault("stages", {})[name] = dict(screens=len({r["id"] for r in recs}), fulls=len(fulls), best=best and best["minor"], centre=c0 and c0["minor"], cfg=best and best["cfg"])
             save()
             if best and (c0 is None or best["minor"] < c0["minor"]):
-                log(f"stage {name}: {len(recs)} screens, {len(fulls)} full; minor {c0 and round(c0['minor'], 5)} -> {best['minor']:.5f}", best["cfg"])
+                log(f"stage {name}: {len({r['id'] for r in recs})} screens, {len(fulls)} full; minor {c0 and round(c0['minor'], 5)} -> {best['minor']:.5f}", best["cfg"])
                 return best["cfg"]
             log(f"stage {name}: {len(recs)} screens, {len(fulls)} full; nothing better than the centre")
         except Exception:

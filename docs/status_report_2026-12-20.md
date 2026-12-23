@@ -5,6 +5,19 @@
 **Purpose:** research a model that estimates win probabilities for professional League of Legends matches and compares them with prediction-market prices (Kalshi, Polymarket and Polymarket US), to find betting edges.
 **Status:** research and paper-trading tooling only. No orders have ever been placed. The user plans to trade the 2027 season with real money on Kalshi and Polymarket US; that needs a change to the ground rules and an order layer that doesn't exist yet (section 9).
 
+<!-- model-search -->
+## Model search (2026-12-23, unattended job, finished 15:34)
+
+- **A better model was found and is proposed, not adopted.** It is the plain average of one retuned LightGBM and one logistic regression ("B average"). On 2024–25, minor-league log loss goes from 0.5796 to 0.5705: −0.0091 [−0.0116, −0.0065].
+- All three finalists pass every rule. All-series log loss and calibration improve too. 2024–25 has been used as a gate many times before, so it is not fresh evidence.
+- It is not just luck: over 1,897 quick trials, the best score was −0.0058 against the current model; pure luck would give about −0.0017 (1 in 20: −0.0035). 2,263 runs in all, 0 failed.
+- Oracle's Elixir (OE) lacks 3,220 of 52,145 games (6%) in the minor leagues it covers, almost all from 2020–23. For 2024–25 it lacks 228 of 15,463 (1.5%), so missing games are unlikely to explain much today.
+- A better log loss is not a betting edge: no market prices or 2026 results were used. The live model, strategy and scheduled tasks are unchanged.
+- **Checked afterwards:** no leak of future results found. The Leaguepedia game scoreboards are complete for 2020–25; player rows stopped at 23 of 72 months.
+- **Decision for you, before January 15:** whether to adopt it. Picks would change, and earlier market results were measured with the current model.
+- Full report: `data/reports/model_search_2026-12-23.md`. M2 (futures) and M3 (fan and region bias) are next.
+<!-- /model-search -->
+
 ## Summary (2026-12-23, part M)
 
 **First real LoL match market: not open yet.** The update watcher checks every 10 minutes. When one opens on Kalshi or Polymarket US it writes a pass/fail note
