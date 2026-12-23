@@ -5,6 +5,36 @@
 **Purpose:** research a model that estimates win probabilities for professional League of Legends matches and compares them with prediction-market prices (Kalshi, Polymarket and Polymarket US), to find betting edges.
 **Status:** research and paper-trading tooling only. No orders have ever been placed. The user plans to trade the 2027 season with real money on Kalshi and Polymarket US; that needs a change to the ground rules and an order layer that doesn't exist yet (section 9).
 
+## Summary (2026-12-23, morning)
+
+The outside review (part L) is finished. The primary betting rule is unchanged and everything is paper only.
+
+**Running now**
+
+| Task | Schedule | Status at 09:20 local |
+|---|---|---|
+| Price logger, full order books | Every 10 minutes | 62 runs since 2026-12-22 23:12, no failures, no gaps over 15 minutes |
+| Update watcher | Every 10 minutes | 60 runs since 2026-12-22 23:22, no failures, no gaps over 15 minutes |
+| Daily update | 07:30 and 19:30 | The 07:30 run on 2026-12-23 started on time and succeeded in about 11 minutes |
+| Paper picks | Every 10 minutes from 2027-01-02 | Not started yet |
+
+**Main findings**
+- **Early listings drive Polymarket US:** 37.6 of its 43.9 units came from matches Kalshi wasn't quoting. With Kalshi quoting: +11.8% [−2.9, +25.8], not distinguishable from zero. The money available at those early prices is unknown.
+- **Corrected backtest (July–October 2026):** Kalshi 137 bets, +23.3%; Polymarket US at the 0.11 app fee 197 bets, +41.7%, 38.6 units (before: 43.9). Weak evidence after about 455 looks at the same data.
+- **Freshness guard:** an estimated 10–16% of bets are blocked by late results, and another 13.7% by matches OE never got.
+
+**Not proven yet**
+- No LoL match market has been open, so the logger and picks haven't run on a real one.
+- The major-league shadow book hasn't logged a match from the live code (writing and settling are unit-tested).
+- No primary picks are expected before February (each league's first 4 weeks are excluded).
+
+**Open points for the user**
+- **Power:** on battery the laptop goes to standby when idle and logging stops (2 h 44 min lost on the evening of 2026-12-22). Plugged in, it stayed awake all night.
+- **By 2027-01-15:** any change to the early-listing test H42 (100 picks; $50 available on 60% of them).
+- **M2 and M3** aren't described anywhere in the project; their content is needed before that work starts.
+
+**Next:** the rest of the January readiness work, then M1 (repricing between games), then M2 and M3 (section 9, 4b).
+
 **What changed in the twelfth update (part L, outside review; 95 new looks; details in the research log):**
 - **Reliability:** updates wait for the network, retry, and are run again when killed; the freshness guard is per team; the logger keeps full order books from first sight and already runs.
 - **The guard has a price:** with twice-daily updates it would have blocked 19–24% of H35 bets for late data, 10–16% with the new update after each match. On top of that, 13.7% are blocked by matches OE never got.
@@ -565,5 +595,5 @@ These figures pay the YES price. The live rule books the cheaper route, which sa
 - **Scheduled tasks:** `lolbot-daily-update` (07:30 and 19:30, from 2026-12-22), `lolbot-price-logger` (every 10 minutes since 2026-12-22), `lolbot-update-watch` (every 10 minutes since 2026-12-23) and `lolbot-paper-picks` (every 10 minutes from 2027-01-02). All need Windows signed in.
 - **Sign-ins:** Google Drive (tested: download through a copy, copy deleted, nothing left in Drive) and Leaguepedia, both set up by the user.
 - **Downloads:** all complete, including Polymarket US history, the 2026 Leaguepedia scoreboards and Kalshi 1-minute KXLOLGAME and minor-league KXLOLTOTALMAPS (July–October) candles.
-- **Running:** nothing. The scheduled update of 2026-12-22 19:30 was killed by a shutdown; the new watcher ran it again on 2026-12-23 05:34 UTC, all steps passed.
+- **Running:** nothing. The scheduled update of 2026-12-22 19:30 was killed by a shutdown; the new watcher ran it again on 2026-12-23 05:34 UTC, all steps passed. The scheduled 07:30 update on 2026-12-23 also succeeded.
 - **Next:** season-change monitor and January–March analysis scripts (section 9, 4b).
