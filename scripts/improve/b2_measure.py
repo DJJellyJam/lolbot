@@ -9,7 +9,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness as H  # noqa: E402
 
-box, w = sys.argv[1:3]
+box, w = sys.argv[1:3] if __name__ == "__main__" else (sys.argv[2], None)  # imported by `b2_arms.py report <box>`
 b = H.setup(box)
 import engine as E  # noqa: E402
 import stats  # noqa: E402

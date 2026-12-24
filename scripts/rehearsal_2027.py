@@ -189,7 +189,7 @@ def main() -> int:
             todo = daily.steps(now.to_pydatetime())
             print("steps:", [(s[0], "critical" if s[2] else "side") for s in todo if s[0].startswith(("OE", "Leaguepedia season", "weekly"))])
             for name, args, _ in todo:
-                if name.startswith(daily.NETWORK_STEPS) or name.startswith(("next schedules", "settle", "price log", "weekly")):
+                if name.startswith(daily.NETWORK_STEPS) or name.startswith(("next schedules", "settle", "price log", "weekly", "backup", "player lines")):
                     continue
                 if name == "Leaguepedia bridge rows" and (box / "data/leaguepedia/bridge_maps.json").exists():
                     os.utime(box / "data/leaguepedia/bridge_maps.json", (time.time() - 2 * 86400,) * 2)  # a day has passed: maps are rebuilt

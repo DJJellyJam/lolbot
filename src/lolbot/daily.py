@@ -199,6 +199,8 @@ def steps(now: datetime) -> list[tuple[str, list[str], bool]]:
         ("settle paper picks", ["lolbot.live", "settle"], False),
         # Condense and gzip finished price files; the summary of the season on Mondays (from January 4, 2027).
         ("price log housekeeping", ["lolbot.season_report", "--compact"], False),
+        ("player lines: grade", ["lolbot.prop_lines", "grade"], False),  # side project; only lines the user typed in
+        ("backup to the USB drive", ["lolbot.backup", "run"], False),  # does nothing until the user has set it up
         *([("weekly summary", ["lolbot.season_report"], False)] if now.astimezone().weekday() == 0 and now.year >= 2027 else []),
     ]
 
@@ -275,6 +277,11 @@ def freshness() -> list[dict]:
         out.append({"check": "inputs of the last 200 predictions", "value": f"{len(odd)} unlike the backtest", "ok": not odd, "level": "warn", "note": "; ".join(odd[:6])})
     except Exception as e:
         out.append({"check": "freeze and input checks", "ok": False, "level": "warn", "note": repr(e)[:200]})
+    from lolbot.team_ids import open_cases
+    sep = open_cases()
+    out.append({"check": "teams listed twice by OE", "value": f"{len(sep)} left separate for you to decide", "ok": True, "level": "info", "note": "; ".join(sep)})
+    from lolbot.backup import check as backup
+    out.append(backup())
     from lolbot.market_types import check as market_types
     out.append(market_types())
     from lolbot.runs import missed

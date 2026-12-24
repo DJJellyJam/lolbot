@@ -86,9 +86,11 @@ def missing(sched: pd.DataFrame, games: pd.DataFrame, name_key, now: pd.Timestam
 
 
 def bridge_names() -> dict:
-    """Leaguepedia team name -> OE team key, learned from games both sources have."""
-    p = ROOT / "data" / "leaguepedia" / "bridge_maps.json"
-    return json.loads(p.read_text(encoding="utf-8")).get("team", {}) if p.exists() else {}
+    """Leaguepedia team name -> OE team key, learned from games both sources have. A bare name joined to its OE ID since the map was built
+    (it is rebuilt once a day) is followed to the ID."""
+    from lolbot.team_ids import joins
+    p, j = ROOT / "data" / "leaguepedia" / "bridge_maps.json", joins()
+    return {n: j.get(k, k) for n, k in json.loads(p.read_text(encoding="utf-8")).get("team", {}).items()} if p.exists() else {}
 
 
 def covered_fn():

@@ -7,6 +7,59 @@ Corrected since: Polymarket US's **support confirmed** on 2026-12-23 that the us
 
 ---
 
+# Section 1 of the twenty-first update (2026-12-24, 11:15)
+
+**Part A, readiness**
+
+| Item | Status |
+|---|---|
+| 1. New-year rehearsal | **Done**, all six moments from December 31 to January 10 pass |
+| 2. Input alarm | **Done**, runs on every live prediction, inputs are logged |
+| 3. Backups | Proposal ready in `docs/backup_proposal.md`. **Waiting for you to choose the USB drive** |
+| 4. Pre-freeze audit | **Done**, 53 numbers and rules checked, 0 mismatches; daily warning on any change |
+| 5. Short status report | **Done** |
+| 6. Schedules | LCK Cup, LPL and LCS still not posted on December 24. Next check December 28 |
+| 7. Daily market-type check | **Done.** No kills, deaths or assists market exists yet on either venue |
+
+**Part B, match model**
+
+| Item | Status |
+|---|---|
+| 3. Missing results | **Passed, waits for your OK** (below) |
+| 1. Starting lineups | **Waiting for data, no result yet.** The older roster moves (2019–2023) are downloading, 10 of 17 parts done; the test starts by itself after that. No allowed public source posts lineups early for EM, LPLOL, AL, NL, EBL, ROL or NLC |
+| 2. Start of season | **Waiting for the same download, no result yet.** First finding: only week 1 is clearly worse in minor leagues (log loss 0.634 against 0.597 later), and heavily rebuilt teams aren't predicted worse than settled ones |
+
+**Missing results (B3)**
+- Filling in a match OE never gets makes the affected predictions better: 0.593 to 0.495 on 76 minor-league matches of 2024–25, 0.626 to 0.592 on 114 of 2022–23. Other matches don't get worse.
+- That looked too good, so I checked it for leaks. It is real: OE skipped whole tournaments in 2023, and the same teams played again a year later. In 2025 OE lacked only 2 such games, so expect **little effect in a normal year**.
+- It recovers few blocked bets: 331 to 325 of 3,029 minor-league matches in 2026. A second repair does more: 13 teams were in the data twice, first by name and then by ID. With both, 260 are blocked (10.9% to 8.6%).
+- The rest are mostly matches in competitions OE doesn't cover, rightly blocked.
+- It also removes the "partly filled OE file" problem of January (section 5).
+- How long each source takes to post results is logged from today.
+
+**Part C, player props (side project)**
+
+Tested on 2024–25 and once on 2026 player stats, without prices. Log loss of over/under at a stand-in line, 2026, map 1 (lower is better):
+
+| | Last-10 average | Adjusted for opponent and win chance | Model |
+|---|---|---|---|
+| Kills | 0.6615 | 0.6455 | **0.6387** |
+| Deaths | 0.6724 | 0.6494 | **0.6405** |
+| Assists | 0.6685 | 0.6438 | **0.6355** |
+
+- It beats both on every over/under score, for map 1 and maps 1–2. The exact number of kills over maps 1–2 is only level with the adjusted average.
+- **Multi-pick entries work:** for five overs of one team the model says 13.2%, reality was 13.0%. Multiplying the single chances says 3.6%.
+- **Weakness:** it expects too few overs, by about 1–2 points on map 1 and 1–3 on maps 1–2. An "under" needs that much extra until it is fixed on 2027 games.
+- **Beating stand-in lines doesn't prove we beat real ones.** Real lines know the lineup and the opponent. Only your 300 graded lines can show that.
+- Maps 1–3 and 1–5 are built but not scored separately. The entry tool isn't built yet.
+
+**Waiting for you**
+1. Which USB drive for the backup, and may I install the `cryptography` package for it?
+2. May both B3 repairs go live (keep the filled-in matches, merge teams that appear twice)? Settle by January 10 to be in the freeze.
+3. Props: is a bet void when one of its maps isn't played, or do only the played maps count?
+
+---
+
 # Section 1 of the nineteenth update (2026-12-24, midday)
 
 | Your item | Status |

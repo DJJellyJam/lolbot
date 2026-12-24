@@ -164,7 +164,8 @@ def same_match(lg: pd.DataFrame, og: pd.DataFrame, team: dict, hours: float = 12
     pair = lambda a, b: [frozenset(x) for x in zip(a, b)]
     a = pd.DataFrame({"i": lg.index, "t": lg["DateTime_UTC"], "k": pair(lg["Team1"].map(team), lg["Team2"].map(team)), "n": pd.to_numeric(lg["N_GameInMatch"], errors="coerce")})
     b = pd.DataFrame({"d": og["date"], "k": pair(og["blue_key"], og["red_key"]), "n": pd.to_numeric(og["game"], errors="coerce")})
-    m = a[[len(x) == 2 and all(isinstance(y, str) for y in x) for x in a["k"]]].merge(b, on=["k", "n"])
+    ok = np.array([len(x) == 2 and all(isinstance(y, str) for y in x) for x in a["k"]], bool)  # an array: an empty list would drop the columns
+    m = a[ok].merge(b, on=["k", "n"])
     return lg.index.to_series().isin(m.loc[(m["t"] - m["d"]).abs() <= pd.Timedelta(hours=hours), "i"])
 
 

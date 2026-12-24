@@ -6,3 +6,5 @@ pyarrow==26.0.1
 scikit-learn==1.10.0
 lightgbm==4.7.0
 matplotlib==3.11.2
+# Encrypted backup to the USB drive (approved by the user 2026-12-24):
+cryptography==51.0.1

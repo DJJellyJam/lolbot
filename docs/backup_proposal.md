@@ -1,6 +1,6 @@
 # Backup of the price log and paper picks: proposal
 
-**Status:** proposal only (2026-12-24). Nothing is set up. The user chooses where the copies go. No cloud upload.
+**Status:** approved by the user on 2026-12-24 with a USB drive; built as `lolbot.backup`, waits for the drive letter. `data/props` (typed-in player lines) is copied as well. No cloud upload.
 
 ## What can't be downloaded again
 

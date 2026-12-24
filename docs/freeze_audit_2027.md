@@ -1,6 +1,6 @@
 # Pre-freeze audit: strategy document against the live code
 
-Made by `scripts/audit_strategy.py` on 2026-12-24 15:46 UTC. 53 rules and numbers, **0 mismatches**.
+Made by `scripts/audit_strategy.py` on 2026-12-24 18:17 UTC. 56 rules and numbers, **0 mismatches**.
 
 | Section | Rule | Document | Live code | Where | Same |
 |---|---|---|---|---|---|
@@ -37,6 +37,9 @@ Made by `scripts/audit_strategy.py` on 2026-12-24 15:46 UTC. 53 rules and number
 | 2.3 | Regular-season Bo5 never picked | Bo5 outside playoffs is never picked | yes | picks() | yes |
 | 2.4 | Schedule confirmation within (h) | 6 | 6 | picks() | yes |
 | 2.4 | Verified renames | LUA Gaming → LUA EClub; LOS → LØS; Vivo Keyd Stars → Keyd Stars; Los Heretics → Team Heretics Academy; DRX → Kiwoom DRX | 6 entries, also {'los heretics old': 'heretics academy'} | live.MANUAL_NAMES | yes |
+| 2.4 | Joining a team listed twice: shared players | 3 | 3 | team_ids.MIN_SHARED | yes |
+| 2.4 | Joining a team listed twice: switched on | **joined to that ID** (one history) | yes | data.JOIN_NAMES | yes |
+| 2.1 | Matches OE never gets: repair off | The second repair (keeping matches OE never gets) stays off | yes | data.KEEP_STAND_INS | yes |
 | 2.5 | Uncovered competitions block for (days) | 4 | 4 | freshguard.UNCOVERED_DAYS | yes |
 | 2.6 | Busy team: still playing, scheduled up to (h) ago | 12 | 12 | live.busy_matches | yes |
 | 2.7 | Bo2 never picked | **Bo2** (part K): never picked | yes | picks(); checked by the dry run (--force-bo2) | yes |

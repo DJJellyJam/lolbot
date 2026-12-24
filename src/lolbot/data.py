@@ -53,6 +53,7 @@ SERIES_RE = re.compile(r"^(?P<series>.+)_game_\d+$")
 # Stand-in rows of matches OE never publishes: None = kept until 2 days before OE's newest game (the rule so far); a date = every one since then
 # is kept (part R3: passed its test, waits for the user's OK).
 KEEP_STAND_INS: str | None = None
+JOIN_NAMES = True  # since 2026-12-24, approved by the user: one key for a team OE listed by name before it had an ID (lolbot.team_ids)
 
 
 def stand_in_cut(last_oe: pd.Timestamp) -> pd.Timestamp:
@@ -252,6 +253,10 @@ def main() -> int:
     raw = load_raw()
     tg = build_team_games(raw)
     pg = build_player_games(raw, set(tg["gameid"]))
+    if JOIN_NAMES:
+        from lolbot.team_ids import apply
+        f = ROOT / "data" / "leaguepedia" / "roster_changes.parquet"
+        tg, pg, _ = apply(tg, pg, pd.read_parquet(f) if f.exists() else None)
     games = build_games(tg, pg)
     series = build_series(games)
     tg = tg.merge(games[["gameid", "series_id"]], on="gameid", how="left")

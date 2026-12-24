@@ -19,8 +19,8 @@ def setup(box):
     global START, END
     b = ROOT / "data" / "search" / box
     proc, prep = b / "proc", b / "prep"
-    if box == "b26":  # map chances of 2026, only as an input of the player-stats test (part C); never scored
-        START, END, proc, prep = "2026-01-01", "2027-01-01", b.parent / "proc26", b.parent / "prep26"
+    if box in ("b26", "b26j"):  # map chances of 2026, only as an input of the player-stats test (part C); never scored
+        START, END, proc, prep = "2026-01-01", "2027-01-01", *((b.parent / "proc26", b.parent / "prep26") if box == "b26" else (proc, prep))
         b.mkdir(exist_ok=True)
     os.environ.update(LOLBOT_SEARCH_PROC=str(proc), LOLBOT_SEARCH_PREP=str(prep), LOLBOT_SEARCH_END=END)
     for p in (ROOT / "src", ROOT / "scripts" / "search"):
@@ -145,7 +145,7 @@ if __name__ == "__main__":
     import pickle
     (out / "jobs.pkl").write_bytes(pickle.dumps((J, rec)))
     print("jobs", len(J), round(time.time() - t0), "s", flush=True)
-    if box == "b26":
+    if box in ("b26", "b26j"):
         from concurrent.futures import ProcessPoolExecutor
         with ProcessPoolExecutor(2) as ex:
             p = mix(*[f.result() for f in [ex.submit(member, box, w, J, rec) for w in ("lgb", "logit")]])

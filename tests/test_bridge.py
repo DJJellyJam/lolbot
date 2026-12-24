@@ -61,6 +61,8 @@ class Overlap(unittest.TestCase):
         lg = pd.DataFrame([dict(Team1="X", Team2="Y", DateTime_UTC=pd.Timestamp("2027-01-10T10:00", tz="UTC"), N_GameInMatch=n) for n in ("1", "2")])
         og = pd.DataFrame([dict(blue_key="y", red_key="x", date=pd.Timestamp("2027-01-10T14:00", tz="UTC"), game=1)])
         self.assertEqual(B.same_match(lg, og, {"X": "x", "Y": "y"}).tolist(), [True, False])
+        self.assertEqual(B.same_match(lg.iloc[:0], og, {"X": "x", "Y": "y"}).tolist(), [])  # nothing to fill in today
+        self.assertEqual(B.same_match(lg, og, {}).tolist(), [False, False])
 
     def test_patch_is_in_oe_numbers(self):
         g = pd.DataFrame([dict(GameId="g", MatchId="m", Tournament="LCK/2027 Season/Cup", OverviewPage="LCK/2027 Season/Cup", Team1="A", Team2="B", Winner="1", Patch="27.01", N_GameInMatch="1",

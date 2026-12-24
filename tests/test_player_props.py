@@ -68,6 +68,31 @@ class Props(unittest.TestCase):
         o, u = P.over(np.array([.1, .2, .3, .4]), 1.5)
         self.assertAlmostEqual(o + u, 1.)
 
+    def test_level_correction(self):
+        s = P.Level(hl=50, m=500)
+        e, v = P.level_history(self.model, self.h, self.d, 0)
+        self.assertAlmostEqual(v[:, 0].sum() / v[:, 1].sum(), 1, delta=.08)
+        u = np.array([e[0] - 1, e[150], e[-1] + 1])
+        f = P.level_at((e, v), u, s)
+        np.testing.assert_allclose(f[0], 1)                                              # nothing seen yet: no correction
+        np.testing.assert_allclose(P.level_at((e[:151], v[:151]), u[1:2], s)[0], f[1])   # later games don't matter
+        hot = P.level_at((e, v * [1.2, 1, 1.2, 1]), u, s)
+        self.assertTrue((hot[2] > f[2] * 1.05).all() and (hot[2] < f[2] * 1.2).all())    # moves towards the recent level, not all the way
+        a, b = P.means(self.model, self.q), P.means(self.model, P.with_level(self.q, np.tile([1.1, 1.], (len(self.q["p"]), 1))))
+        np.testing.assert_allclose(b["kills"], a["kills"] * 1.1)
+        self.assertTrue((b["deaths"] > a["deaths"]).all())
+
+    def test_saved_model_is_the_same_model(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as t:
+            P.save(self.model, P.Setup(), self.h.nm, P.Level(), Path(t) / "m.json")
+            m, s, nm, l = P.load(Path(t) / "m.json")
+        self.assertEqual((s, l), (P.Setup(), P.Level()))
+        q = {k: v[:2] for k, v in self.q.items()}
+        for k, v in P.simulate(self.model, q, 200).items():
+            np.testing.assert_array_equal(v, P.simulate(m, q, 200)[k])
+
 
 if __name__ == "__main__":
     unittest.main()

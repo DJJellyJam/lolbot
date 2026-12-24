@@ -1,5 +1,5 @@
 {
- "recorded": "2026-12-24T16:10:04Z",
+ "recorded": "2026-12-24T18:32:41Z",
  "state": {
   "python": "3.14.11",
   "packages": {
@@ -20,11 +20,12 @@
    "src/lolbot/gbm.py": "28626e5e743e0b1e44b2548fc25b11f0b36237251cb339c27e0dd1d00a59ebeb",
    "src/lolbot/evaluate.py": "e72ab7cee53d2500f9ba024e74f8c2664aade8453f4fa23eb2a7d9a40037deb3",
    "src/lolbot/series_shape.py": "0329692f1afcf8377b372d5e865615b116dbbb6399aa750e4f506109b6a409d2",
-   "src/lolbot/data.py": "89102ec9fa834d2b520e5ce81d660ce402ddeb97097653726fbeb627efd1acae",
-   "src/lolbot/lp_bridge.py": "811cdf228458115829de45e04ef1948b72c6f9afe63e7f7e7fc31e9b88201f84",
+   "src/lolbot/data.py": "fd056e413499b1f7ee47bc56834292d274bdf5f64f49141ef1d3d6443300c1ea",
+   "src/lolbot/lp_bridge.py": "eac0cb93f6a0607d4b37346e50a018de6356710e2da4f1b83fd5b87036b1915f",
    "src/lolbot/identity.py": "6be3f0872ada0874d345ccf760515acabfcaee49c153c7f1cd7798cc70b45368",
+   "src/lolbot/team_ids.py": "47715ea625c9097183e966440b9a96c59173c3ae421958c3631d755fbdd214a3",
    "src/lolbot/matching.py": "c46e089b6eccaf08a7f0f1661780606e3f013d7af1f9ce903cbec72412be3273",
-   "src/lolbot/freshguard.py": "34063055525b57d5f583f18a9a519965c091630cfc57dc2d9acf6032d50a1a7e",
+   "src/lolbot/freshguard.py": "b53f29c83c4788df9a1e599c62dd5349fd396c83a88e74c6c3c4b8e727ccb560",
    "src/lolbot/backtest.py": "a765f01ebe55bbd544fe4e6137c7931d294b3a3781156b72ca6fbf83ee0299c8",
    "src/lolbot/polyus.py": "13d7c786aae7a084926c4765f46d0f8e1248bad11b4b69a0e43829ac298def39",
    "src/lolbot/price_logger.py": "ba80f5fa3a38e9e6fe214f99a6a976af02000779856cf765a7374d4dce743651",
@@ -34,9 +35,9 @@
    "src/lolbot/input_check.py": "8107ed66395a4c3340f9b1954c865b5daf9bf55b61a3b8709666596d4625c4fa",
    "src/lolbot/h42.py": "1d5f022e3d4f5dde3316d3ace5c4278f596295a4cdf67fb240b386c551a0d148",
    "src/lolbot/season_report.py": "79990a3e093c57ef4db90751780de6ecafd091c6538657babda5337703fd6a98",
-   "src/lolbot/daily.py": "efef3b15cbf115c5f288978d032a8b69aca5e611225b7ed04a01fe448c2b94c0",
+   "src/lolbot/daily.py": "09e408faadd59dc53cff7e5336ececc70f3a9019bb78882b80121c85a58fea3a",
    "src/lolbot/fsio.py": "badab74b9ff6ff407eae53c5a871b6dc953ccfe9d4370502190fc93ebdea2cda",
-   "src/lolbot/freeze.py": "c6728fb6f13a64baa00294a63a4e9dc772a1adadad2e709971cd9a6c6b41db47",
+   "src/lolbot/freeze.py": "06e395e0054fa138004a7884d49b2ed514c4054b7690bdf4a85a9d65e6481510",
    "scripts/run_paper_picks.ps1": "e66d6b4c29bfc4ec040bfb4ea9960b779a2087cdef261a551565ad088b65358a",
    "scripts/update_daily.ps1": "3fdecb711417ec2efe8bd39595921a2ded369cd1bf80c43d6c98638c11e8a2a4"
   },
@@ -49,7 +50,7 @@
   },
   "strategy": {
    "data/paper/strategy.json": "d31b8e72cca0555f25da7e709092c1bba1cb424cd254fb9975cc010eefe25947",
-   "docs/strategy_2027.md": "ad8697447cfe05e53c5d2c8155daf38a1d83eda845c9c533ab7d82b106eac154",
+   "docs/strategy_2027.md": "d76036651005dea427f448aa625c15e09340cc7f20fc56fe7a78fd4340b4bb17",
    "data/processed/input_baseline.json": "3de907e7d8c8cf51dde3044ab255573fe3bd75735abf65ffd22d02cc3434479f"
   }
  },
@@ -142,6 +143,19 @@
    "changed": [
     "src/lolbot/data.py (code) changed",
     "src/lolbot/lp_bridge.py (code) changed"
+   ]
+  },
+  {
+   "at": "2026-12-24T18:32:41Z",
+   "why": "Team names joined to their OE ID (approved 2026-12-24), freshness guard follows joins, backup and player-line grading as side steps",
+   "changed": [
+    "src/lolbot/daily.py (code) changed",
+    "src/lolbot/data.py (code) changed",
+    "src/lolbot/freeze.py (code) changed",
+    "src/lolbot/freshguard.py (code) changed",
+    "src/lolbot/lp_bridge.py (code) changed",
+    "src/lolbot/team_ids.py (code) changed",
+    "docs/strategy_2027.md (strategy) changed"
    ]
   }
  ]

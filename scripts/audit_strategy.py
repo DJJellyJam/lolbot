@@ -9,6 +9,7 @@ import inspect, json, re, subprocess, sys
 from pathlib import Path
 import numpy as np, pandas as pd
 from lolbot import backtest, bmodel, daily, freshguard, h42, input_check, leaguepedia, live, lp_bridge, polyus, price_logger, season_report, series_shape
+from lolbot import data, team_ids
 from lolbot.evaluate import MAJOR_LEAGUES
 from lolbot.matching import norm
 
@@ -93,6 +94,9 @@ doc_names = dict(re.findall(r"([\w ]+?) → ([\w ]+?)[;)]", re.sub(r"Ø", "O", F
 want = {"lua": "lua eclub", "los": "ls", "vivo keyd stars": "keyd stars", "los heretics": "heretics academy", "drx": "kiwoom drx"}
 extra = {k: v for k, v in live.MANUAL_NAMES.items() if want.get(k) != v}
 fact("2.4", "Verified renames", "LUA Gaming → LUA EClub; LOS → LØS; Vivo Keyd Stars → Keyd Stars; Los Heretics → Team Heretics Academy; DRX → Kiwoom DRX", all(live.MANUAL_NAMES.get(k) == v for k, v in want.items()) and set(extra) <= {"los heretics old"}, "live.MANUAL_NAMES", f"{len(live.MANUAL_NAMES)} entries" + (f", also {extra}" if extra else ""))
+row("2.4", "Joining a team listed twice: shared players", r"only if the two share at least (\d) players", [team_ids.MIN_SHARED], "team_ids.MIN_SHARED")
+fact("2.4", "Joining a team listed twice: switched on", "**joined to that ID** (one history)", data.JOIN_NAMES and "if JOIN_NAMES:" in inspect.getsource(data.main), "data.JOIN_NAMES")
+fact("2.1", "Matches OE never gets: repair off", "The second repair (keeping matches OE never gets) stays off", data.KEEP_STAND_INS is None, "data.KEEP_STAND_INS")
 row("2.5", "Uncovered competitions block for (days)", r"trip the freshness guard for (\d) days", [freshguard.UNCOVERED_DAYS], "freshguard.UNCOVERED_DAYS")
 row("2.6", "Busy team: still playing, scheduled up to (h) ago", r"no result yet, scheduled up to (\d+) h ago", [num("live", r'sched\["start"\] > now - pd.Timedelta\(hours=(\d+)\)')], "live.busy_matches")
 fact("2.7", "Bo2 never picked", "**Bo2** (part K): never picked", src("live", "not r.bo2"), "picks(); checked by the dry run (--force-bo2)")

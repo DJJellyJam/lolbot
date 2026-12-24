@@ -12,14 +12,14 @@ STAT = ("k", "d", "a")
 TOP = 60
 
 
-def baselines(z, t, two):
+def baselines(z, t, two, y2=None, use=None):
     """Per stat: {name: (mean, spread)} from regressions fitted on everything before each half-year. two: maps 1-2 instead of map 1."""
     from scipy.optimize import minimize
     n = len(t)
     side = np.stack([z["m"]["p"], 1 - z["m"]["p"]], 1)[:, :, None].repeat(5, 2)
     lp = np.log(np.clip(side, .02, .98) / (1 - np.clip(side, .02, .98)))
-    y2 = {k: z["y"][k][:, :2].sum(1) if two else z["y"][k][:, 0] for k in STAT}
-    good = z["started"] & (z["c10"] >= 3) & ((z["win"][:, 1] >= 0)[:, None, None] if two else True)
+    y2 = y2 or {k: z["y"][k][:, :2].sum(1) if two else z["y"][k][:, 0] for k in STAT}
+    good = z["started"] & (z["c10"] >= 3) & (use[:, None, None] if use is not None else (z["win"][:, 1] >= 0)[:, None, None] if two else True)
     out = {}
     for c, k in enumerate(STAT):
         s, o = np.log(z["s10"][..., c] + .3), np.log(np.nan_to_num(z["o10"][..., c], nan=np.nanmean(z["o10"][..., c])) + .3)

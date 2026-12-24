@@ -27,10 +27,10 @@ def load(box):
 
 def chances(box):
     import lightgbm as lgb
-    import run as R
     from lineup_model import FEATS
-    R.low_priority()
     b, J, rec = load(box)
+    import run as R  # importable only after setup
+    R.low_priority()
     d = pd.concat([pd.read_parquet(f) for f in glob.glob(str(b / "cand_*.parquet"))], ignore_index=True)
     assert d.groupby(G).ngroups <= len(J) * 10 and not d.duplicated(G + ["player"]).any()
     d["t"] = J["T"].to_numpy()[d["job"]]

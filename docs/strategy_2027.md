@@ -72,6 +72,8 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
    academy aliases never join a main team, and verified renames are listed in
    `live.MANUAL_NAMES` (LUA Gaming → LUA EClub; LOS → LØS; Vivo Keyd Stars → Keyd Stars; Los
    Heretics → Team Heretics Academy; DRX → Kiwoom DRX).
+   A team OE lists by bare name before it has an ID is **joined to that ID** (one history) only if the two share at least 3
+   players, or at least one and every new starter is listed as joining on Leaguepedia. Each join is logged; the others stay separate.
 5. **League:** the match's league is the Leaguepedia tournament's league (part F fix), else
    the team's home league. Competitions OE doesn't cover get no stand-in rows, so their
    teams trip the freshness guard for 4 days after such a match.
@@ -310,6 +312,9 @@ Bug fixes that make the code do what this file says are allowed and are dated be
 changes which matches are picked, at what price or stake, needs the user's OK.
 
 ## Change log
+
+- 2026-12-24: on the user's instruction. Teams OE lists twice (by name, then by ID) are joined under the rule in guard 4 (`lolbot.team_ids`): a repair of the data. Calibration, blend weights, edge, timing, scope and
+  stakes are unchanged. Map chances of other 2026 matches move by 0.0007 (median), 0.0107 at most. The second repair (keeping matches OE never gets) stays off: it moves some unrelated matches by more than a tiny amount.
 
 - 2026-12-24: on the user's instruction. Input alarm (guard 8), input log, freeze fingerprint, audit of this file against the code. The edge, timing, stakes, scope and
   weights are unchanged. Bug fixes in the live code, both models: stand-in games already in OE were counted twice; stand-in games could disappear at every second

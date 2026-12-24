@@ -204,9 +204,52 @@ class Model:
         return cls(beta, pace, own, conc(y["k"], pick(q["sk"])), even, np.array(ca), exe, shape or {})
 
 
+def team_kills(m: Model, q: dict) -> np.ndarray:
+    """Expected kills [match, side, outcome]; times the level correction if `with_level` added one."""
+    mu = np.stack([np.exp(design(q, w) @ m.beta[w]) for w in (0, 1)], 2)
+    return mu * q["lift"][:, None, None] if "lift" in q else mu
+
+
+@dataclass(frozen=True)
+class Level:
+    """Running correction for the recent level of kills (deaths follow, they are the other side's kills) and of assists per kill: what happened over
+    what the model expected GIVEN the winner, so no win chance is needed. Shown next to the uncorrected model, never instead of it."""
+    hl: float = 150       # half-life in games, all leagues together (set on 2022-23)
+    m: float = 4000       # weight of "no correction", in kills
+
+
+def level_history(m: Model, h: History, d: pd.DataFrame, since: int) -> tuple[np.ndarray, np.ndarray]:
+    """Per game started after `since` (ns): end time and [kills, expected kills, assists, expected assists]. d: `rows`."""
+    x = d[d["t"] >= since]
+    c = {k: x[k].to_numpy().reshape(-1, 2, 5) for k in ("t", "e", "win", "k", "a", "player", "team", "league")}
+    n = len(c["t"])
+    q = features(h, pd.DataFrame(dict(u=c["t"][:, 0, 0] - HOUR, league=c["league"][:, 0, 0], blue=c["team"][:, 0, 0], red=c["team"][:, 1, 0], lineups=list(c["player"]), p=.5, best_of=1)))
+    o = c["win"][:, :, 0]
+    i, s = np.arange(n)[:, None], np.array([[0, 1]])
+    mu, sa = team_kills(m, q)[i, s, o], q["sa"][i, s, o]
+    tk = c["k"].sum(2)
+    v = np.column_stack([tk.sum(1), mu.sum(1), c["a"].sum((1, 2)), ((tk[:, :, None] - c["k"]) * sa).sum((1, 2))])
+    e = c["e"][:, 0, 0]
+    k = np.argsort(e, kind="stable")
+    return e[k], v[k]
+
+
+def level_at(hist: tuple[np.ndarray, np.ndarray], u: np.ndarray, s: Level) -> np.ndarray:
+    """[kills factor, assists factor] at each moment u, from games that ended by then."""
+    from scipy.signal import lfilter
+    e, v = hist
+    lam = .5 ** (1 / s.hl)
+    z = np.vstack([np.zeros(4), lfilter([1], [1, -lam], v, axis=0)])[np.searchsorted(e, u, side="right")]
+    return np.column_stack([(z[:, 0] + s.m) / (z[:, 1] + s.m), (z[:, 2] + 2 * s.m) / (z[:, 3] + 2 * s.m)])
+
+
+def with_level(q: dict, f: np.ndarray) -> dict:
+    return {**q, "lift": f[:, 0], "sa": np.clip(q["sa"] * f[:, 1][:, None, None, None], .02, .95)}
+
+
 def means(m: Model, q: dict) -> dict:
     """Expected count per player on map 1: {stat: [n, 2, 5]}, also given a loss or a win ({stat: ..., stat+'_by': [n, 2 sides, 2 outcomes, 5]})."""
-    mu = np.stack([np.exp(design(q, w) @ m.beta[w]) for w in (0, 1)], 2)            # n, side, outcome
+    mu = team_kills(m, q)
     k = mu[..., None] * q["sk"]
     d = (mu[:, ::-1, ::-1] / (1 - m.exe))[..., None] * q["sd"]
     a = (mu[..., None] - k) * q["sa"]
@@ -228,7 +271,7 @@ def simulate(m: Model, q: dict, n: int = 10_000, maps: int | None = None, seed: 
         a, lk = m.shape.get(int(b), (1., np.log(50.)))
         pe = 1 / (1 + np.exp(-a * np.log(np.clip(q["p"][i], .01, .99) / (1 - np.clip(q["p"][i], .01, .99)))))
         p[i] = g.beta(np.exp(lk) * pe[:, None], np.exp(lk) * (1 - pe[:, None]), (i.sum(), n)) if series else q["p"][i][:, None]
-    mu = np.stack([np.exp(design(q, w) @ m.beta[w]) for w in (0, 1)], 2)                # match, side, outcome
+    mu = team_kills(m, q)                                                                # match, side, outcome
     form = np.exp(m.form * g.standard_normal((M, n, 2, 5))) if series and m.form else np.ones((1, 1, 2, 5))
     out = {s: np.full((M, n, maps, 10), -1, np.int16) for s in STATS}
     played, blue = np.zeros((M, n, maps), bool), np.zeros((M, n, maps), bool)
@@ -292,3 +335,21 @@ def over(pmf: np.ndarray, line) -> tuple[np.ndarray, np.ndarray]:
     """(chance over, chance under) of a line; a whole-number line can also tie."""
     i, line = np.arange(pmf.shape[-1]), np.asarray(line)[..., None]
     return (pmf * (i > line)).sum(-1), (pmf * (i < line)).sum(-1)
+
+
+def save(m: Model, s: Setup, nm: dict, level: Level, path, note: str = "") -> None:
+    import json
+    from dataclasses import asdict
+    f = lambda v: v.tolist() if isinstance(v, np.ndarray) else {str(k): f(x) for k, x in v.items()} if isinstance(v, dict) else [f(x) for x in v] if isinstance(v, (list, tuple)) else float(v) if isinstance(v, np.floating) else v
+    d = dict(note=note, model=f(asdict(m)), setup=asdict(s), norms=f(nm), level=asdict(level))
+    with open(path, "w", encoding="utf-8", newline="\n") as o:
+        json.dump(d, o, indent=1)
+
+
+def load(path) -> tuple[Model, Setup, dict, Level]:
+    import json
+    with open(path, encoding="utf-8") as o:
+        d = json.load(o)
+    a = d["model"]
+    m = Model(**{**a, **{k: np.array(a[k]) for k in ("beta", "pace", "own", "conc_a")}, "shape": {int(k): tuple(v) for k, v in a["shape"].items()}})
+    return m, Setup(**d["setup"]), {k: np.array(v) if isinstance(v, list) else v for k, v in d["norms"].items()}, Level(**d["level"])

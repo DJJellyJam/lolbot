@@ -2388,3 +2388,57 @@ Against the plain last-10 average the over/under gain is -0.020 to -0.047 everyw
 - **What this doesn't show.** Stand-in lines are the median of the last ten games. A real line knows the lineup, the opponent and the favourite, and moves. The hit rates at stand-in lines (65-72%) say nothing about
   hit rates at real lines, and beating stand-in lines doesn't prove real ones can be beaten. Pay-outs for entries of team-mates are also often cut because they move together.
 - Maps 1-3 and 1-5 come from the same simulation but weren't scored separately. Looks at 2026 market results: unchanged (513); this was the one permitted look at 2026 player stats.
+
+### R3, the repairs after the user's approval (2026-12-24): rule for joining, and how far other matches move
+
+- **Rule (user).** Join a bare name to an OE ID only with at least 3 shared players, or if a clear roster move explains the change. Coded as: 3 shared players (tag before the name taken off), or at least 1 shared player and every
+  new starter of the ID's first match listed as joining on Leaguepedia. 12 of 13 candidates join, all with 3 or more; Ground Zero Academy (2 shared) stays separate for the user. New cases go to `logs/team_joins.log` and the daily status.
+- **Bug found while checking.** The join renamed every game ever played under the name. Bamboo Juice's 18 games of May-June 2025 had a mostly different roster and lie 240 days before the ones the evidence covers. Now only the
+  stretch since the last break of more than 180 days counts and is joined (71 games instead of 89).
+- **Movement elsewhere.** Compared map chances with and without each repair for matches it shouldn't affect; no results were read. Join (71 games), 4,380 matches of 2026 without a joined team: median 0.0007, 99% 0.0048, largest 0.0107. The first run (with the 18 games too many): median 0.0006, 99% 0.0045,
+  largest 0.0124. Joined names alone: blocked minor matches 331 -> 288 of 3,029. Switched on 2026-12-24; the freshness guard follows a new join at once.
+- **Stand-ins (filled matches), 2021-07 to 2025, 1,050 filled games:** matches without any link to a filled team or player (n 14,460): median 0.0010, 99% 0.012, 18 over 0.02, largest 0.086. With an indirect link up to 0.19.
+  Causes: a new team starts from its league's level, which filled matches shift; the assumed lineup changes when a player turned up elsewhere; the trained model differs slightly. No bug found, but not "tiny" in the tail, so by the user's
+  instruction it stays **off** (`KEEP_STAND_INS = None`) until they decide. Today it would change nothing: no covered match since December 1 is missing from OE.
+
+### Part C, additions before January (2026-12-24)
+
+- **Maps 1-3, description only (2024-25, nothing tuned; stand-in lines).** Over/under log loss against the adjusted last-10 average: best of 5 (1,407 matches): kills -0.007, deaths -0.008, assists -0.033; best of 3 with three maps played (1,675):
+  -0.010, -0.019, -0.041; best of 3 counting played maps (4,611): -0.011, -0.020, -0.029. All nine 90% intervals below 0. The exact count is worse than that baseline for kills over three full maps (+0.020 [+0.011, +0.028]) and for deaths in
+  a best of 3 (+0.009 [+0.001, +0.019]), so the spread of kill totals is a bit off. Too few overs again: said/real between 0.42/0.45 and 0.57/0.61, 1.3 to 3.8 points low in all nine cases.
+  Slopes 0.86 (deaths, best of 5) to 1.01.
+- **Running level correction.** Kills per game over what the model expected given the winner, and assists per kill likewise, all leagues together, exponentially weighted; deaths follow from kills. Grid of 12 on 2022-23 only (count log score per
+  player line): best and frozen: half-life 150 games, weight 4,000 kills: -0.0020 [-0.0026, -0.0013]. The kills factor ranged from 0.94 to 1.05. Half-lives of 1,000 games and more gain almost nothing. It has not been scored on 2024-25 or 2026: the 2027 lines
+  decide, next to the uncorrected model.
+- **Frozen player model for 2027:** `docs/props_model_2027.json` (settings from 2022-23, coefficients fitted once on matches up to December 2026, as the monthly refits of the test did).
+- **Entry tool:** `lolbot.prop_lines` (guide: `docs/props_entry.md`). The 300-line rule resamples whole matches and needs 60 matches.
+
+### Backup (2026-12-24)
+
+- `lolbot.backup`, as proposed: USB drive, AES-256-GCM, scrypt, key under the Windows sign-in, read back and compared, monthly test restore, 30 versions. Also copies `data/props` (typed-in lines). Waits for the drive letter.
+
+### B2, addition to the plan, written before any B2 arm was scored (2026-12-24, 11:45 local)
+
+- The measurement on 2022-23 showed only week 1 to be clearly worse, with a slope of 0.84. So the uncertainty arm also gets a factor k: the series logit times 1 - k in a league's first week, k in 0, .1, .2, .3, together with
+  c (share of new starters) in 0, .1, .2, .3, .5. Chosen on 2022-23 with the other arms; one combination goes to the single 2024-25 look. The pass rules are unchanged.
+
+### B1 and B2, choices made on 2022-23 (2026-12-24, 12:20 local, before any 2024-25 number)
+
+- **B1:** all five starters of a minor-league team right: 75.4% -> 77.7% (players 88.6% -> 91.3%; first 4 weeks 70.5% -> 73.5%). Minor-league log loss, best guess: -0.0024 [-0.0043, -0.0006]. The average over likely lineups gains -0.0028, but its
+  shuffled control gains nearly the same (average against control -0.0002 [-0.0006, +0.0001]). **Goes to 2024-25: the single best guess;** the average is shown beside it as planned and passes only if it beats its control.
+  Knowing the true lineups would give -0.0114, so a guess recovers about a fifth.
+- **B2: nothing to confirm.** All five rating variants lie within 0.0002 of today's model in the first 4 weeks of minor leagues; more uncertainty for new rosters makes it worse from the smallest step (+0.0004 to +0.012), damping week 1 too
+  (+0.0001 to +0.0016). No arm goes to 2024-25; that look stays unused. The weak week 1 seen before was partly missing roster moves: with the older moves loaded its slope is 0.96 instead of 0.84.
+
+### B1 result: PASSED, thinly (2026-12-24, the one 2024-25 look)
+
+| 2024-25 | n | Log loss | Difference [90%, by match day] | ECE |
+|---|---|---|---|---|
+| Minor, best guess | 8,102 | 0.5836 -> 0.5809 | -0.0027 [-0.0054, -0.0002] | 0.0228 -> 0.0220 |
+| Major, best guess | 2,908 | 0.5410 -> 0.5382 | -0.0028 [-0.0048, -0.0008] | 0.0219 -> 0.0230 |
+| Minor, average over lineups against its shuffled control | 8,102 | 0.5805 -> 0.5801 | -0.0004 [-0.0008, +0.0001] | fails |
+| Minor, true lineups (upper limit) | 8,102 | 0.5836 -> 0.5675 | -0.0161 [-0.0199, -0.0124] | |
+
+- All five right, minor: 79.4% -> 81.4% of teams (players 90.3% -> 92.5%); first 4 weeks 75.5% -> 77.9%.
+- By the pass rule the single best guess passes and the average doesn't. The interval only just excludes 0. (Losses here are 24 h before the match with older roster moves loaded; not the same set-up as the 0.5705 of the adoption gate.)
+- Not live. The live code would need the candidate log and the lineup model added; the user decides: shadow or live by January 10, or not at all. The known-lineup row shows where the value is: a confirmed lineup is worth six times as much as a better guess.
