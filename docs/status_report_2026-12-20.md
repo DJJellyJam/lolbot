@@ -1,6 +1,6 @@
 # lolbot: status report
 
-**Date:** 2026-12-24 (twentieth update). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026. The one allowed test on 2026 player stats (no prices) is used.
+**Date:** 2026-12-24, 11:15 (twenty-first update). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026. The one allowed test on 2026 player stats (no prices) is used.
 **Purpose:** estimate win probabilities for professional League of Legends matches and compare them with prices on Kalshi and Polymarket US.
 **Everything is paper only.** No orders have ever been placed, and no order layer exists.
 Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The rules: `docs/strategy_2027.md`.
@@ -24,8 +24,8 @@ Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The
 | Item | Status |
 |---|---|
 | 3. Missing results | **Passed, waits for your OK** (below) |
-| 1. Starting lineups | Running today. No allowed public source posts lineups early for EM, LPLOL, AL, NL, EBL, ROL or NLC |
-| 2. Start of season | Running today. First finding: only week 1 is clearly worse in minor leagues (log loss 0.634 against 0.597 later), and heavily rebuilt teams aren't predicted worse than settled ones |
+| 1. Starting lineups | **Waiting for data, no result yet.** The older roster moves (2019–2023) are downloading, 10 of 17 parts done; the test starts by itself after that. No allowed public source posts lineups early for EM, LPLOL, AL, NL, EBL, ROL or NLC |
+| 2. Start of season | **Waiting for the same download, no result yet.** First finding: only week 1 is clearly worse in minor leagues (log loss 0.634 against 0.597 later), and heavily rebuilt teams aren't predicted worse than settled ones |
 
 **Missing results (B3)**
 - Filling in a match OE never gets makes the affected predictions better: 0.593 to 0.495 on 76 minor-league matches of 2024–25, 0.626 to 0.592 on 114 of 2022–23. Other matches don't get worse.
@@ -51,16 +51,21 @@ Tested on 2024–25 and once on 2026 player stats, without prices. Log loss of o
 - **Beating stand-in lines doesn't prove we beat real ones.** Real lines know the lineup and the opponent. Only your 300 graded lines can show that.
 - Maps 1–3 and 1–5 are built but not scored separately. The entry tool isn't built yet.
 
+**Waiting for you**
+1. Which USB drive for the backup, and may I install the `cryptography` package for it?
+2. May both B3 repairs go live (keep the filled-in matches, merge teams that appear twice)? Settle by January 10 to be in the freeze.
+3. Props: is a bet void when one of its maps isn't played, or do only the played maps count?
+
 ## 2. What's running
 
 | Task | When | Status |
 |---|---|---|
-| Price logger | every 10 minutes | Running, last at 2026-12-24 15:34 UTC. No LoL match market is open on Kalshi or Polymarket US yet |
-| Update watcher | every 10 minutes | Running |
+| Price logger | every 10 minutes | Running, last at 11:11 today. Missed 10:34–11:11, when the laptop slept. No LoL match market is open on Kalshi or Polymarket US yet |
+| Update watcher | every 10 minutes | Running, same gap |
 | Daily update | 07:30 and 19:30 | Last run 07:30 today, succeeded |
 | Paper picks | every 10 minutes from 2027-01-02 | Ready. No picks possible in January (opener guard); first ones expected in February |
 
-The laptop has to be signed in and on its charger. On battery Windows doesn't let tasks wake it.
+The laptop has to be signed in and on its charger. On battery Windows doesn't let tasks wake it. Today's gap came right before it was plugged in again; nothing was lost, since no match market is open, but in season such a gap loses prices for good.
 
 **January readiness**
 
@@ -122,7 +127,7 @@ The market alone scores 0.5432 on that last sample. B predicts better than the p
 
 ## 6. Next steps
 
-1. **You:** choose where the backup goes, and say whether the two B3 repairs may go live.
+1. **You:** the three questions at the end of section 1. **Me:** finish the lineup and season-start tests (about 1.5 hours of the laptop being awake), then report them.
 2. **December 28 on:** schedule rechecks every Monday and Thursday.
 3. **January 2:** paper picks start; the first days are checked against the rehearsal.
 4. **January 15:** freeze and tag `strategy-2027-frozen`. Items 2, 3 and 5 are done, so nothing blocks it today. The schedules in item 7 aren't a condition, but I'll tell you if they are still missing.
