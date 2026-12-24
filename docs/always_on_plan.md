@@ -32,8 +32,7 @@ Prices are from comparison sites, not the sellers' own pages; check before buyin
 - **Leaguepedia and Google Drive:** normal signed-in use, no location rule found.
 - Any real trading later is tied to your own location. That is a second reason for the home PC.
 
-**Before anything is bought, from you:** (1) ~~confirm you are a Kalshi member~~ (confirmed 2026-12-23); (2) open polymarket.us/tos in a browser and read sections 5 and 7 (or paste them to me); if they forbid this
-logging, our own ground rule means it stops or we ask for permission.
+**Before anything is bought, from you:** (1) ~~confirm you are a Kalshi member~~ (confirmed 2026-12-23); (2) ~~read polymarket.us/tos sections 5 and 7~~ (the user reports on 2026-12-23 that price logging is allowed).
 
 Sources: [Kalshi Developer Agreement](https://assets.kalshi.com/Kalshi-Developer-Agreement.pdf), [Polymarket US rate limits](https://docs.polymarket.us/api-reference/rate-limits.md),
 [Polymarket US data guide](https://docs.polymarket.us/data-guide/overview), [second-hand quote of its terms](https://github.com/doyledettro-maker/predictium-api/pull/4),

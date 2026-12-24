@@ -62,11 +62,10 @@
 - The previous model runs all season next to it with its own weights, picks and settlement.
 - H42 uses B's picks. You accepted its 94% final read.
 
-**Questions for you**
-1. **Polymarket US terms:** open polymarket.us/tos in a browser and read sections 5 and 7. Do they allow this price logging? If not, it stops or we ask them for permission.
-2. **Wake test:** charger in, lid closed for 30 minutes, then `powershell -ExecutionPolicy Bypass -File scripts\wake_check.ps1`. Do it after the overnight job.
+**Question for you**
+1. **Wake test:** charger in, lid closed for 30 minutes, then `powershell -ExecutionPolicy Bypass -File scripts\wake_check.ps1`. Do it after the overnight job.
 
-Kalshi membership: confirmed by you.
+Settled by you on 2026-12-23: you are a Kalshi member, and Polymarket US's terms allow this price logging (you read them; I couldn't open the page).
 <!-- /part-n -->
 
 <!-- model-search -->
@@ -129,7 +128,7 @@ Simulated with 2026's spread, chance of passing the whole test:
 
 **3. Always-on plan:** a small home PC (about $230–450 once, $1–2 a month in power) rather than a cloud server (about $40–50 a month, code changes, logins on a rented machine).
 - **Kalshi's API agreement matters already today,** not only for a move. It applies with or without a key: users must be Kalshi members, stored data may only serve their own trading there, and it may not be shared with third parties.
-- **Polymarket US's terms couldn't be read by a tool.** A third party says they bar scraping and bulk downloads without a licence.
+- **Polymarket US's terms:** a tool couldn't read them. You checked them on 2026-12-23: price logging is allowed.
 
 **4. M1, repricing between games: no edge found**
 
