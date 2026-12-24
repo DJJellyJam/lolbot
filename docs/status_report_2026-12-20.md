@@ -1,42 +1,55 @@
 # lolbot: status report
 
-**Date:** 2026-12-24 (nineteenth update). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026.
+**Date:** 2026-12-24 (twentieth update). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026. The one allowed test on 2026 player stats (no prices) is used.
 **Purpose:** estimate win probabilities for professional League of Legends matches and compare them with prices on Kalshi and Polymarket US.
 **Everything is paper only.** No orders have ever been placed, and no order layer exists.
 Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The rules: `docs/strategy_2027.md`.
 
 ## 1. This update
 
-| Your item | Status |
+**Part A, readiness**
+
+| Item | Status |
 |---|---|
-| 1. Research stop | In force. New ideas wait in `docs/ideas_after_season_start.md` |
-| 2. New-year rehearsal | **Done.** Six moments from December 31 to January 10 pass. It found five faults, all fixed (below) |
-| 3. Input alarm | **Done.** Runs on every live prediction, for both models |
-| 4. Backups | Proposal ready: `docs/backup_proposal.md`. **Waiting for you to choose where** |
-| 5. Pre-freeze audit | **Done.** 53 numbers and rules checked, 0 mismatches left. Fingerprint and daily warning in place |
-| 6. This report | Done |
-| 7. Schedules | Checked today: LCK Cup, LPL and LCS are **still not posted**. LEC (from January 15) and CBLOL Cup (from January 23) are, and their teams are recognised |
-| 8. Daily market-type check | **Done.** 36 types known on Kalshi. No player kills, deaths or assists market on either venue. Open now: LEC Winter winner and Worlds qualification, logged from today |
+| 1. New-year rehearsal | **Done**, all six moments from December 31 to January 10 pass |
+| 2. Input alarm | **Done**, runs on every live prediction, inputs are logged |
+| 3. Backups | Proposal ready in `docs/backup_proposal.md`. **Waiting for you to choose the USB drive** |
+| 4. Pre-freeze audit | **Done**, 53 numbers and rules checked, 0 mismatches; daily warning on any change |
+| 5. Short status report | **Done** |
+| 6. Schedules | LCK Cup, LPL and LCS still not posted on December 24. Next check December 28 |
+| 7. Daily market-type check | **Done.** No kills, deaths or assists market exists yet on either venue |
 
-**Rehearsal result:** 341 of 348 simulated matches got a probability, all between 7% and 93%, none with a missing value. The alarm skipped 10, all with a team whose roster has left and isn't replaced yet. The yearly rating reset, calibration and blend weights load correctly.
-The 7 without a probability had a team that can't be recognised yet: a new team before its first game, one without a game in 180 days, or a new team on the day OE gives it an ID.
+**Part B, match model**
 
-**The rehearsal found faults in the live code that would have spoiled January. All are fixed, and all touched both models:**
-- **Games counted twice.** Leaguepedia stand-in games that Oracle's Elixir (OE) had published in the meantime stayed in the data: 10 of 10 in the real tables.
-- **Stand-in games could vanish.** Games OE didn't have yet matched their own earlier copies and would have dropped out at every second update.
-- **Wrong patch number.** Stand-in games carried Leaguepedia's 26.24 instead of OE's 16.24, so each one looked like a brand-new patch.
-- **Season-opener guard on December 31.** It judged January matches by the old year and let them through.
-- **Short updates** didn't refresh the ratings behind the patch input.
-- None of these affected the published backtests, which use OE's games only. The real tables are cleaned by the next daily update.
+| Item | Status |
+|---|---|
+| 3. Missing results | **Passed, waits for your OK** (below) |
+| 1. Starting lineups | Running today. No allowed public source posts lineups early for EM, LPLOL, AL, NL, EBL, ROL or NLC |
+| 2. Start of season | Running today. First finding: only week 1 is clearly worse in minor leagues (log loss 0.634 against 0.597 later), and heavily rebuilt teams aren't predicted worse than settled ones |
 
-**Input alarm**
-- It skips a match when a normally present input is missing, a value lies outside anything in the backtest, a team's rest days don't fit the data, or there is no probability. The reason goes to `ERRORS.txt`.
-- On 2026's inputs it would have skipped 0.8% of matches.
-- A second check compares the last 200 predictions with the backtest, for faults too small to see in one match. It finds an input stuck at one value or missing half the time in every case tried, and one that is three times too large in about 85–90%. On 2026 it would have warned in 1 of 22 blocks.
-- **What it can't see:** a wrong value that looks normal and touches few matches.
-- Every pick, shadow pick and 6-hour row keeps its inputs and its trained model, so the probability can be recomputed.
+**Missing results (B3)**
+- Filling in a match OE never gets makes the affected predictions better: 0.593 to 0.495 on 76 minor-league matches of 2024–25, 0.626 to 0.592 on 114 of 2022–23. Other matches don't get worse.
+- That looked too good, so I checked it for leaks. It is real: OE skipped whole tournaments in 2023, and the same teams played again a year later. In 2025 OE lacked only 2 such games, so expect **little effect in a normal year**.
+- It recovers few blocked bets: 331 to 325 of 3,029 minor-league matches in 2026. A second repair does more: 13 teams were in the data twice, first by name and then by ID. With both, 260 are blocked (10.9% to 8.6%).
+- The rest are mostly matches in competitions OE doesn't cover, rightly blocked.
+- It also removes the "partly filled OE file" problem of January (section 5).
+- How long each source takes to post results is logged from today.
 
-**Audit:** the mismatches found were two old look counts in the strategy text and the Polymarket US API fee, which the text said was logged and wasn't.
+**Part C, player props (side project)**
+
+Tested on 2024–25 and once on 2026 player stats, without prices. Log loss of over/under at a stand-in line, 2026, map 1 (lower is better):
+
+| | Last-10 average | Adjusted for opponent and win chance | Model |
+|---|---|---|---|
+| Kills | 0.6615 | 0.6455 | **0.6387** |
+| Deaths | 0.6724 | 0.6494 | **0.6405** |
+| Assists | 0.6685 | 0.6438 | **0.6355** |
+
+- It beats both on every over/under score, for map 1 and maps 1–2. The exact number of kills over maps 1–2 is only level with the adjusted average.
+- **Multi-pick entries work:** for five overs of one team the model says 13.2%, reality was 13.0%. Multiplying the single chances says 3.6%.
+- **Weakness:** it expects too few overs, by about 1–2 points on map 1 and 1–3 on maps 1–2. An "under" needs that much extra until it is fixed on 2027 games.
+- **Beating stand-in lines doesn't prove we beat real ones.** Real lines know the lineup and the opponent. Only your 300 graded lines can show that.
+- Maps 1–3 and 1–5 are built but not scored separately. The entry tool isn't built yet.
 
 ## 2. What's running
 
@@ -55,7 +68,7 @@ The laptop has to be signed in and on its charger. On battery Windows doesn't le
 |---|---|
 | Wake from sleep | **Done:** passed on 2026-12-24, on mains power |
 | Season-change monitor, weekly summary | Done |
-| New-year rehearsal, input alarm, audit | See section 1 |
+| New-year rehearsal, input alarm, audit | Done |
 | LCK Cup, LPL, LCS schedules | Open, rechecked every Monday and Thursday |
 | Check of the first real market | Built. It runs by itself when a market opens and writes `data/reports/FIRST_MARKET.md` |
 
@@ -102,14 +115,14 @@ The market alone scores 0.5432 on that last sample. B predicts better than the p
 2. **Schedules** of the LCK Cup, LPL and LCS aren't posted, so their names can't be checked.
 3. **New teams.** OpTic Gaming, Trace Esports and Xi Lai Gaming have no history. Their matches are skipped until their first game is in the data, then rated as newcomers.
 4. **Late data.** OE lags by days. The stand-in games recover about half of the loss, and matches of teams with a missing game are skipped.
-5. **A partly filled OE file.** If OE's 2027 file first holds one league only, the other leagues' newest stand-in games drop out until it catches up. Their teams are skipped meanwhile.
+5. **A partly filled OE file.** If OE's 2027 file first holds one league only, the other leagues' newest stand-in games drop out until it catches up. Their teams are skipped meanwhile. Switching on the B3 repair fixes this.
 6. **No backup.** The price log and paper picks exist only on this laptop.
 7. **Thin markets.** The median Kalshi market the rule bets on trades about $1,500 between entry and start.
 8. **Laptop.** Nothing runs when it is off, or asleep on battery. A small home PC is the alternative (`docs/always_on_plan.md`).
 
 ## 6. Next steps
 
-1. **You:** choose where the backup goes.
+1. **You:** choose where the backup goes, and say whether the two B3 repairs may go live.
 2. **December 28 on:** schedule rechecks every Monday and Thursday.
 3. **January 2:** paper picks start; the first days are checked against the rehearsal.
 4. **January 15:** freeze and tag `strategy-2027-frozen`. Items 2, 3 and 5 are done, so nothing blocks it today. The schedules in item 7 aren't a condition, but I'll tell you if they are still missing.

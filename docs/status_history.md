@@ -7,6 +7,41 @@ Corrected since: Polymarket US's **support confirmed** on 2026-12-23 that the us
 
 ---
 
+# Section 1 of the nineteenth update (2026-12-24, midday)
+
+| Your item | Status |
+|---|---|
+| 1. Research stop | In force. New ideas wait in `docs/ideas_after_season_start.md` |
+| 2. New-year rehearsal | **Done.** Six moments from December 31 to January 10 pass. It found five faults, all fixed (below) |
+| 3. Input alarm | **Done.** Runs on every live prediction, for both models |
+| 4. Backups | Proposal ready: `docs/backup_proposal.md`. **Waiting for you to choose where** |
+| 5. Pre-freeze audit | **Done.** 53 numbers and rules checked, 0 mismatches left. Fingerprint and daily warning in place |
+| 6. This report | Done |
+| 7. Schedules | Checked today: LCK Cup, LPL and LCS are **still not posted**. LEC (from January 15) and CBLOL Cup (from January 23) are, and their teams are recognised |
+| 8. Daily market-type check | **Done.** 36 types known on Kalshi. No player kills, deaths or assists market on either venue. Open now: LEC Winter winner and Worlds qualification, logged from today |
+
+**Rehearsal result:** 341 of 348 simulated matches got a probability, all between 7% and 93%, none with a missing value. The alarm skipped 10, all with a team whose roster has left and isn't replaced yet. The yearly rating reset, calibration and blend weights load correctly.
+The 7 without a probability had a team that can't be recognised yet: a new team before its first game, one without a game in 180 days, or a new team on the day OE gives it an ID.
+
+**The rehearsal found faults in the live code that would have spoiled January. All are fixed, and all touched both models:**
+- **Games counted twice.** Leaguepedia stand-in games that Oracle's Elixir (OE) had published in the meantime stayed in the data: 10 of 10 in the real tables.
+- **Stand-in games could vanish.** Games OE didn't have yet matched their own earlier copies and would have dropped out at every second update.
+- **Wrong patch number.** Stand-in games carried Leaguepedia's 26.24 instead of OE's 16.24, so each one looked like a brand-new patch.
+- **Season-opener guard on December 31.** It judged January matches by the old year and let them through.
+- **Short updates** didn't refresh the ratings behind the patch input.
+- None of these affected the published backtests, which use OE's games only. The real tables are cleaned by the next daily update.
+
+**Input alarm**
+- It skips a match when a normally present input is missing, a value lies outside anything in the backtest, a team's rest days don't fit the data, or there is no probability. The reason goes to `ERRORS.txt`.
+- On 2026's inputs it would have skipped 0.8% of matches.
+- A second check compares the last 200 predictions with the backtest, for faults too small to see in one match. It finds an input stuck at one value or missing half the time in every case tried, and one that is three times too large in about 85–90%. On 2026 it would have warned in 1 of 22 blocks.
+- **What it can't see:** a wrong value that looks normal and touches few matches.
+- Every pick, shadow pick and 6-hour row keeps its inputs and its trained model, so the probability can be recomputed.
+
+**Audit:** the mismatches found were two old look counts in the strategy text and the Polymarket US API fee, which the text said was logged and wasn't.
+
+---
+
 # Status report as of 2026-12-24, 05:10
 
 **Date:** 2026-12-24 (seventeenth update, 05:10: overnight job finished, nothing adopted; first version 2026-12-20)
