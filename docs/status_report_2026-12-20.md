@@ -1,24 +1,87 @@
 # lolbot: status report for review
 
-**Date:** 2026-12-23 (fourteenth update: model search; first version 2026-12-20)
-**Looks at 2026 market results so far:** about 470 (kept current in every update; see section 8).
+**Date:** 2026-12-23 (fifteenth update: new model adopted, M2, M3; first version 2026-12-20)
+**Looks at 2026 market results so far:** about 513 (kept current in every update; see section 8).
 **Purpose:** research a model that estimates win probabilities for professional League of Legends matches and compares them with prediction-market prices (Kalshi, Polymarket and Polymarket US), to find betting edges.
 **Status:** research and paper-trading tooling only. No orders have ever been placed. The user plans to trade the 2027 season with real money on Kalshi and Polymarket US; that needs a change to the ground rules and an order layer that doesn't exist yet (section 9).
 
-<!-- model-search -->
-## Model search (2026-12-23, unattended job, finished 15:34)
+<!-- part-n -->
+## New model adopted, betting comparison, overnight job (2026-12-23, evening)
 
-- **A better model was found and is proposed, not adopted.** It is the plain average of one retuned LightGBM and one logistic regression ("B average"). On 2024–25, minor-league log loss goes from 0.5796 to 0.5705: −0.0091 [−0.0116, −0.0065].
+**"B average" passed all four gates and is the 2027 primary model.** Everything stays paper only.
+
+**1. Adoption gates**
+
+| Gate | Result | Verdict |
+|---|---|---|
+| 1. Stale data, 2024–25, minor leagues (8,102 series) | Log loss against the current model: 24 h −0.0118 [−0.0151, −0.0086]; 48 h −0.0123 [−0.0157, −0.0090]; 6 h −0.0122 | **Pass** |
+| 2. Fresh year, 2026, run once (3,026 minor series) | 0.5428 → 0.5314: −0.0114 [−0.0172, −0.0062]. Calibration error 0.0258 → 0.0217 | **Pass** |
+| 3. Next to the market price, 2026 (3,769 rows, both venues, 24 h and 6 h) | Market alone 0.5432, market + current 0.5327, market + B 0.5307: −0.0020 [−0.0052, +0.0013] | **Pass**, as "not worse"; "better" isn't shown |
+| 4. Live version | 417 of 417 series match the search code (largest difference 0.00000013, limit 0.001); 39 tests and both dry runs pass | **Pass**, on the second try |
+
+- **Gate 4 failed at first** (381 of 417) and turned up real faults, all fixed:
+  - Live, both models: a patch input was always missing for upcoming matches; a team's second upcoming match counted its first as already played; a team without a known lineup was treated as if nobody had changed.
+  - In the test code: some staying players looked unknown, and some roster moves used a team name known only later. This touched 5% of the rows in gates 1 and 3. Those rows were redone and both gates recomputed; the verdicts didn't change (24 h was −0.0088 before, gate 3 −0.0019).
+- **Weight of the model next to the price, current → B:** Kalshi 0.58 → 0.60 at 24 h and 0.38 → 0.40 at 6 h; Polymarket US 0.38 → 0.39 and 0.35 → 0.37.
+- **Leaguepedia stand-in rows:** tower margin and league are filled in all 2,166 games.
+
+**2. Full betting rule (H35) with B, run once, July–October 2026. Report only; it did not affect the decision**
+
+| | Current model: bets, ROI, CLV | B: bets, ROI, CLV | Same bets | Only current | Only B |
+|---|---|---|---|---|---|
+| Kalshi, minor | 145, +21.7% [+10.9, +33.2], +3.0¢ | 146, +22.1% [+11.8, +32.2], +3.4¢ | 106 | 38, +8.6% [−14.5, +31.5] | 39, +13.2% [−4.1, +29.5] |
+| Polymarket US, minor | 207, +39.1% [+27.7, +49.9], +10.1¢ | 198, +41.5% [+30.6, +52.6], +12.2¢ | 158 | 45, +12.8% [−11.2, +35.8] | 36, +20.3% [−3.0, +43.0] |
+| Kalshi, major (diagnostic) | 43, −6.1% | 42, −15.0% | | | |
+| Polymarket US, major (diagnostic) | 52, −3.7% | 48, −0.4% | | | |
+
+- **B predicts better; it isn't shown to bet better.** The results are nearly the same, and the bets only one model makes are too few to tell them apart.
+- The current model's row uses the corrected code. The published figures were 137 bets, +23.3% and 197 bets, +41.7%.
+
+**3. Overnight job** (20:31 local, still running)
+
+| Part | Progress |
+|---|---|
+| B1. Leaguepedia player rows | 27 of 72 months. The last ones took 4–5 minutes each, so it could finish around midnight, or by early morning if the site slows it down again. It may run until December 26, 12:00 |
+| B2. Wider setting ranges, 2022–23 only | Running until 06:30. No result yet |
+| B3. Second divisions in the ratings | Written and tested on two months: 97.5% of players match by name (needed: 95%). Starts by itself when B1 and B2 are done |
+
+- **Keep the charger in and the lid open tonight.** The laptop was unplugged at 19:06 and slept from 19:20 to 19:35. The 19:30 update started five minutes late and finished normally.
+- Nothing from this job can replace the model before the freeze. A clear winner can only run as a shadow.
+
+**4. M2, futures: closed, nothing usable**
+- **Buying every team** in a winner market never cost less than $1. The cheapest was $1.05 (Kalshi, Demacia Cup Global Invitational).
+- **Selling every team** on Kalshi brought more than $1 in under 5% of the hours, at best 3.7¢ on about $10 tied up for three weeks. On Polymarket US the history can't settle it: 10% of its rows show a bid above the ask.
+- **Longshots:** 46 teams under 10¢ won 0 times, 1.5 expected. That happens about 22% of the time with fair prices, so nothing is shown. Most of these markets opened with placeholder prices.
+
+**5. M3, fan and region bias: closed, no fan bias**
+- Popularity (2025 market volume) adds nothing to the price over 644 matches: +0.000 [−0.155, +0.165].
+- Region bias couldn't be tested: 43 matches between regions with known popularity, 60 needed.
+
+**What changed for 2027**
+- `strategy.json` and `strategy_2027.md` use B with refitted calibration and weights. Edge (6¢), timing, guards and stakes are the same.
+- The previous model runs all season next to it with its own weights, picks and settlement.
+- H42 uses B's picks. You accepted its 94% final read.
+
+**Questions for you**
+1. **Polymarket US terms:** open polymarket.us/tos in a browser and read sections 5 and 7. Do they allow this price logging? If not, it stops or we ask them for permission.
+2. **Wake test:** charger in, lid closed for 30 minutes, then `powershell -ExecutionPolicy Bypass -File scripts\wake_check.ps1`. Do it after the overnight job.
+
+Kalshi membership: confirmed by you.
+<!-- /part-n -->
+
+<!-- model-search -->
+## Model search (2026-12-23, unattended job, finished 15:34; written before the adoption above)
+
+- **A better model was found; it has since been adopted.** It is the plain average of one retuned LightGBM and one logistic regression ("B average"). On 2024–25, minor-league log loss goes from 0.5796 to 0.5705: −0.0091 [−0.0116, −0.0065].
 - All three finalists pass every rule. All-series log loss and calibration improve too. 2024–25 has been used as a gate many times before, so it is not fresh evidence.
 - It is not just luck: over 1,897 quick trials, the best score was −0.0058 against the current model; pure luck would give about −0.0017 (1 in 20: −0.0035). 2,263 runs in all, 0 failed.
 - Oracle's Elixir (OE) lacks 3,220 of 52,145 games (6%) in the minor leagues it covers, almost all from 2020–23. For 2024–25 it lacks 228 of 15,463 (1.5%), so missing games are unlikely to explain much today.
-- A better log loss is not a betting edge: no market prices or 2026 results were used. The live model, strategy and scheduled tasks are unchanged.
+- A better log loss is not a betting edge: no market prices or 2026 results were used. The search itself changed nothing live.
 - **Checked afterwards:** no leak of future results found. The Leaguepedia game scoreboards are complete for 2020–25; player rows stopped at 23 of 72 months.
-- **Decision for you, before January 15:** whether to adopt it. Picks would change, and earlier market results were measured with the current model.
-- Full report: `data/reports/model_search_2026-12-23.md`. M2 (futures) and M3 (fan and region bias) are next.
+- Full report: `data/reports/model_search_2026-12-23.md`.
 <!-- /model-search -->
 
-## Summary (2026-12-23, part M)
+## Summary (2026-12-23, part M; written before the new model)
 
 **First real LoL match market: not open yet.** The update watcher checks every 10 minutes. When one opens on Kalshi or Polymarket US it writes a pass/fail note
 to `data/reports/FIRST_MARKET.md`, which is repeated at the top of the weekly summary and goes here in the next update.
@@ -78,15 +141,6 @@ Simulated with 2026's spread, chance of passing the whole test:
 | Betting rule, Polymarket US | 98 bets, +12.5% [−10.3, +36.9]: not passed |
 
 The majors lean towards underreaction at 2, 5 and 10 minutes. That is one split of several on the same matches, so it is a hint and nothing more. Bo3 and Bo5 were split only at 2 minutes, because of the 10-look cap. Nothing goes to the shadow book.
-
-**From the user**
-1. By January 15: adopt the proposed model ("B average", top of this report) or keep the current one? Recommended: adopt, after the live version passes its checks.
-2. Are you a Kalshi member?
-3. Read polymarket.us/tos, sections 5 and 7. If they forbid this logging, it stops or we ask permission.
-4. The lid test, then `powershell -ExecutionPolicy Bypass -File scripts\wake_check.ps1`.
-5. By January 15: any objection to the 94% final read.
-
-**Next:** M2 (futures) and M3 (fan and region bias), not started. If you approve the new model: its live version and checks come first.
 
 **What changed in the twelfth update (part L, outside review; 95 new looks; details in the research log):**
 - **Reliability:** updates wait for the network, retry, and are run again when killed; the freshness guard is per team; the logger keeps full order books from first sight and already runs.
@@ -625,7 +679,7 @@ These figures pay the YES price. The live rule books the cheaper route, which sa
 
 ## 8. Known weaknesses (please review these)
 
-1. **Testing many ideas on one window.** 2026 is the only period with market prices, and it has now been looked at about 470 times (about 155 after part C, 20 in part D, 30 in part E, 40 in part F, 35 in part G, 50 in part H and its follow-up, 15 in part I, 14 in part J, 95 in part L: 60 for the outside review and 35 of our own, 15 in part M). Feature choices were gated on 2024–25, but the strategy rule (thresholds, minor-league scope) was chosen on 2026. July–October results like the current rule's +21.0% are weak evidence after that many looks, and the same rule found nothing in January–June. The real out-of-sample test is the 2027 season.
+1. **Testing many ideas on one window.** 2026 is the only period with market prices, and it has now been looked at about 513 times (about 155 after part C, 20 in part D, 30 in part E, 40 in part F, 35 in part G, 50 in part H and its follow-up, 15 in part I, 14 in part J, 95 in part L: 60 for the outside review and 35 of our own, 15 in part M). Feature choices were gated on 2024–25, but the strategy rule (thresholds, minor-league scope) was chosen on 2026. July–October results like the current rule's +21.0% are weak evidence after that many looks, and the same rule found nothing in January–June. The real out-of-sample test is the 2027 season.
 2. **One good period.** With entry timing, Kalshi made +18.8% in July–October (24 h window) but −3.4% on 24 bets in January–June (H30). Few bets are expected before April 2027, so bets alone can't confirm or reject the edge before the autumn; the evaluation plan reads all series instead.
 3. **Little exit edge.** The current rule's closing-line value on Kalshi is +3.0¢ against the mid but only +0.8¢ against the price you could sell at. The profit relies on the model knowing something the closing price doesn't (t 3.6), and on holding to settlement.
 4. **Regular-season Bo5.** The model is much worse than the market here (0.607 vs 0.566). A stage-specific calibration failed; these series are now excluded from picks.
@@ -645,9 +699,9 @@ These figures pay the YES price. The live rule books the cheaper route, which sa
 3a. **Leaguepedia stand-in: done (50% recovered); tournament names fixed (part F).** LEC and CBLOL names all map (2026-12-22). Re-run `lp_bridge names` once the LCK Cup, LPL and LCS schedules are posted.
 4. **Regular-season Bo5:** excluded from picks. A future fix would need information the market has (lineups, international-event form), not a recalibration.
 4a. **Cross-venue:** best execution, arbitrage, the two-venue blend, the divergence filter and follow the leader are all closed. One question stays open for the depth logs: were the Polymarket US quotes on series Kalshi wasn't pricing fillable?
-4b. **Order of work (user, part M, 2026-12-23):** H42 amendment and January readiness are done except the wake test and the late schedules; M1 (repricing between games) is done, no edge. The model search ran the same day and proposes a new model (your decision). Next: M2 (futures, at most 5 looks) and M3 (fan and region bias, at most 3 looks). M4 is replaced by the major-league shadow book (`docs/strategy_2027.md`, 5d). **M5 (market making) is dropped** until depth logs show it could pay. After the freeze: the kills and prop models against Kalshi's Worlds 2026 markets.
+4b. **Order of work (user, part M, 2026-12-23):** H42 amendment and January readiness are done except the wake test and the late schedules; M1 (repricing between games) is done, no edge. The model search ran the same day; its model passed the gates and is adopted. M2 (futures) and M3 (fan and region bias) are done and closed. M4 is replaced by the major-league shadow book (`docs/strategy_2027.md`, 5d). **M5 (market making) is dropped** until depth logs show it could pay. After the freeze: the kills and prop models against Kalshi's Worlds 2026 markets.
 5. **Possible later work:**
-   - a league-strength offset built into the hybrid rating: now part of the proposed model (model search);
+   - a league-strength offset built into the hybrid rating: now part of the 2027 model;
    - adding the minor-league games OE lacks to the ratings: low priority, only 1.5% are missing in 2024–25;
    - updating `CLAUDE.md` to describe the pipeline, which needs the user's OK.
 6. **Real money (the user's plan for the 2027 season).** Needs the user's explicit change to the ground rules (no orders, no trading accounts) and API keys the user creates and stores outside the repo. Proposed order layer: maximum stake per bet, daily loss limit, total exposure cap, a kill-switch file, dry-run by default, and every "scale up" condition of the evaluation plan (`docs/strategy_2027.md`, 5a), which at 2026 volumes is not before about October 2027. No order-layer work now (user, part K).
@@ -660,5 +714,5 @@ These figures pay the YES price. The live rule books the cheaper route, which sa
 - **Scheduled tasks:** `lolbot-daily-update` (07:30 and 19:30, from 2026-12-22), `lolbot-price-logger` (every 10 minutes since 2026-12-22), `lolbot-update-watch` (every 10 minutes since 2026-12-23) and `lolbot-paper-picks` (every 10 minutes from 2027-01-02). All need Windows signed in.
 - **Sign-ins:** Google Drive (tested: download through a copy, copy deleted, nothing left in Drive) and Leaguepedia, both set up by the user.
 - **Downloads:** all complete, including Polymarket US history, the 2026 Leaguepedia scoreboards and Kalshi 1-minute KXLOLGAME and minor-league KXLOLTOTALMAPS (July–October) candles.
-- **Running:** only the scheduled tasks. The model search finished on 2026-12-23 at 15:34. The scheduled update of 2026-12-22 19:30 was killed by a shutdown; the new watcher ran it again on 2026-12-23 05:34 UTC, all steps passed. The scheduled 07:30 update on 2026-12-23 also succeeded.
-- **Next:** your decision on the proposed model, then M2 and M3 (section 9, 4b).
+- **Running:** the scheduled tasks and the overnight job (three programs, low priority). The model search finished on 2026-12-23 at 15:34. The scheduled update of 2026-12-22 19:30 was killed by a shutdown; the new watcher ran it again on 2026-12-23 05:34 UTC, all steps passed. The scheduled 07:30 update on 2026-12-23 also succeeded.
+- **Next:** results of the overnight job, then the late schedules and the wake test before the January 15 freeze.

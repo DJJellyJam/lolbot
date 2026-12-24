@@ -2187,7 +2187,7 @@ The new weights were fitted exactly as the old ones: the same script gives 0.709
 - **Count:** winner events that have ended: Kalshi 3 with prices (Worlds, MSI, DCGI 2026), Polymarket US 2 (EWC, Worlds 2026), international Polymarket 24 with prices, 17 of them with a full field priced on 10 or more days and a settled winner. More than 10, so steps 2 and 3 were run.
   The history of the international events is a last price every 3 hours, not a quote.
 - **H44, longshots: not shown, and hardly testable.** 46 outcomes under 10c, mean price 3.3c: 0 won, 1.5 expected (chance of 0 wins if the prices are right: about 22%; the resampled interval is meaningless with 0 wins). In 13 of the 17 events the first prices sum to 2.4-6.5
-  instead of about 1: placeholder prices without a market behind them. Only the big internationals (sums 1.05-1.24) had a real market.
+  instead of about 1: placeholder prices without a market behind them. Only four events look like real markets: Worlds 2024 (1.10), Worlds 2026 (1.05), MSI 2026 (1.06) and LEC Versus 2026 (1.24).
 - **H43, complete sets, hourly quotes, fees included:**
 
 | Event | Hours | Buy all: lowest | Sell all: median / highest | Sell all above $1 |
@@ -2198,8 +2198,9 @@ The new weights were fitted exactly as the old ones: the same script gives 0.709
 | Polymarket US, EWC 2026 (16) | 123 | $8.75 | 0.11 / 1.31 | 4.1%, last day only |
 | Polymarket US, Worlds 2026 (19) | 773 | $5.67 | 0.97 / 2.37 | 45%, but see below |
 
-  Polymarket US shows display prices that go stale: 0.50 when nobody quotes, and bids above the ask (TES bid 0.48, ask 0.08 on October 19). Without crossed quotes the set brings about $1.00-1.05 in the first two weeks. Order sizes are unknown.
-  Selling a set of 19 means buying 19 NO contracts for about $18 to win about 5c a month later: **about 0.3% a month** before any slippage. Open 2027 events on international Polymarket: buying costs at least $1.11; selling brought more than $1 only for LCK 2027 Season (at most 1.016 before fees, money tied up until autumn).
+  Polymarket US shows display prices that go stale: 0.50 when nobody quotes, and bids above the ask (TES bid 0.48, ask 0.08 on October 19). 10% of the rows are crossed, and the answer depends on how they are read. Until October 28, selling the set brings a median of $1.13 as shown (85% of hours above $1), $1.04 with crossed bids lowered to the ask (68%), and $0.93 with crossed bids counted as no quote (11%). So this history can't settle it. Order sizes are unknown.
+  By the letter of H43, Kalshi's MSI set did sell above $1 for longer than 30 minutes. It isn't worth pursuing: at best 3.7c on about $10 of NO contracts for three weeks (about 0.5% a month). A 4c gain on Polymarket US's 19 contracts would be about 0.2% a month on $18. Open 2027 events on international Polymarket: buying costs at least $1.11; selling brought more than $1 before fees for LCK 2027 Season (at most 1.016, 65% of snapshots, money tied up until autumn) and briefly for LPL 2027 Split 1 (1.007, 2%).
+  *Corrected the same evening:* the first version of these notes gave $1.00-1.05 for Polymarket US without having calculated it, left out LPL Split 1, and called LEC Versus an international.
 - **Looks at 2026: 5** (H44 one, two descriptive price bands, H43 on two venues), the cap.
 
 ## Part P (2026-12-23): M3, fan and region bias. Rules written before any outcome is looked at
