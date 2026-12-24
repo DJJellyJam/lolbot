@@ -1,6 +1,6 @@
 # lolbot: status report
 
-**Date:** 2026-12-24, 12:35 (twenty-second update). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026. The one allowed test on 2026 player stats (no prices) is used.
+**Date:** 2026-12-24, 16:25 (twenty-second update, status refreshed; no new results since 12:35). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026. The one allowed test on 2026 player stats (no prices) is used.
 **Purpose:** estimate win probabilities for professional League of Legends matches and compare them with prices on Kalshi and Polymarket US.
 **Everything is paper only.** No orders have ever been placed, and no order layer exists.
 Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The rules: `docs/strategy_2027.md`.
@@ -65,9 +65,9 @@ Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The
 - **300-line rule:** resamples whole matches, needs 60 of them.
 
 **Waiting for you**
-1. The drive letter. Then run `python -m lolbot.backup setup E:` (with your letter) in your own PowerShell window and type the passphrase there.
+1. The drive letter. Then, in your own PowerShell window in the project folder, run `$env:PYTHONPATH = "$PWD\src"` and `.\.venv\Scripts\python.exe -m lolbot.backup setup E:` (with your letter), and type the passphrase there. Keep a copy of it away from this laptop.
 2. Filled-in matches: leave off (my recommendation) or switch on despite the moves?
-3. Lineup guess: shadow (my recommendation), live, or leave it out?
+3. Lineup guess: shadow (my recommendation: the gain is thin and the live version isn't built), live, or leave it out? It has to be settled by January 10.
 4. Ground Zero Academy: join or keep separate?
 5. PrizePicks' scoring chart.
 
@@ -75,9 +75,9 @@ Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The
 
 | Task | When | Status |
 |---|---|---|
-| Price logger | every 10 minutes | Running, last at 12:24 today. Missed 10:34–11:11, when the laptop slept. No LoL match market is open on Kalshi or Polymarket US yet |
+| Price logger | every 10 minutes | Running, last at 16:24 today, no gap since 11:11. Missed 10:34–11:11, when the laptop slept. No LoL match market is open on Kalshi or Polymarket US yet |
 | Update watcher | every 10 minutes | Running, same gap |
-| Daily update | 07:30 and 19:30 | Last run 07:30 today, succeeded |
+| Daily update | 07:30 and 19:30 | 07:30 today succeeded. A full rerun by hand at 11:49, on the new code, had no failed steps; its only warnings are this morning's gap. Next at 19:30 |
 | Paper picks | every 10 minutes from 2027-01-02 | Ready. No picks possible in January (opener guard); first ones expected in February |
 
 The laptop has to be signed in and on its charger. On battery Windows doesn't let tasks wake it. Today's gap came right before it was plugged in again; nothing was lost, since no match market is open, but in season such a gap loses prices for good.
@@ -145,7 +145,7 @@ The market alone scores 0.5432 on that last sample. B predicts better than the p
 1. **You:** the five points at the end of section 1. **Me:** no new model work before the freeze, only bug checks, the first real market and the January 2 start.
 2. **December 28 on:** schedule rechecks every Monday and Thursday.
 3. **January 2:** paper picks start; the first days are checked against the rehearsal.
-4. **January 15:** freeze and tag `strategy-2027-frozen`. Items 2, 3 and 5 are done, so nothing blocks it today. The schedules in item 7 aren't a condition, but I'll tell you if they are still missing.
+4. **January 15:** freeze and tag `strategy-2027-frozen`. Its conditions (rehearsal, input alarm, audit) are met, and no live code has changed since the last fingerprint. The missing schedules aren't a condition, but I'll tell you if they are still missing.
 5. **End of February:** check that the logging works. Then reviews on April 30, June 30, August 31 and October 31 with the fixed stop, keep and scale-up rules.
 
 **Settled by you:** Kalshi member; H42's 94% final read; Polymarket US **support confirmed** on 2026-12-23 that this use of its API is fine, and you have the reply saved.
