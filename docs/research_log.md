@@ -2171,3 +2171,48 @@ The new weights were fitted exactly as the old ones: the same script gives 0.709
   **Clear winner** (may run as a 2027 shadow, never replaces the model before the freeze): the pair chosen on one half of the weeks beats B on the other half by at least 0.001 on minor leagues, pooled over both directions, with the 90% interval below 0.
 - **B3, extra leagues in the ratings.** Only when the Leaguepedia player rows are complete, 2022-23 only: B's ratings with and without games of competitions OE doesn't cover; the same training games, features and settings. Names are checked first: at least 95% of the players in games
   that both sources have must map to the same OE player, otherwise the test isn't run. Useful if minor-league log loss improves with the 90% interval below 0; series with a newcomer are reported apart.
+
+## Part O (2026-12-23): M2, futures. Rules written before any price is looked at
+
+- **Question:** are tournament and split winner markets mispriced in a way that can be used? At most 5 looks at 2026, results to the shadow book at most.
+- **Step 1, count only.** Per venue: winner events (tournament, split, season; two or more teams), how many have ended, price history, spread and volume. *Usable* = at least 90% of the event's outcomes by price have a quote or trade no older than 24 h on at least 10 days before
+  the event is decided. **Fewer than 10 usable events over all venues: stop.** Events of one tournament on two venues count once for this limit.
+- **Step 2, sums.** Only for complete, mutually exclusive sets (the venue says exactly one wins, or there is an "other" outcome and the outcomes cover the field). Hypothesis H43: buying every outcome costs less than $1 after fees, or selling every outcome brings more than $1 after fees, on real quotes
+  (never on last trades or mid prices) at the same moment, and it lasts at least 30 minutes. Reported as a return per month until settlement, because the money is tied up.
+- **Step 3, longshots.** Hypothesis H44: outcomes priced under 10c win less often than their price. One price per outcome: 7 days before the event's first match (or the first price after it). The interval resamples whole events, since only one outcome wins.
+  Matters only if selling them beats spread, fee and tied-up money.
+- **Step 4**, a bracket simulator with the match model, only if step 2 or 3 is promising.
+
+**M2 results (2026-12-23). Closed: nothing usable, no simulator (step 4).**
+- **Count:** winner events that have ended: Kalshi 3 with prices (Worlds, MSI, DCGI 2026), Polymarket US 2 (EWC, Worlds 2026), international Polymarket 24 with prices, 17 of them with a full field priced on 10 or more days and a settled winner. More than 10, so steps 2 and 3 were run.
+  The history of the international events is a last price every 3 hours, not a quote.
+- **H44, longshots: not shown, and hardly testable.** 46 outcomes under 10c, mean price 3.3c: 0 won, 1.5 expected (chance of 0 wins if the prices are right: about 22%; the resampled interval is meaningless with 0 wins). In 13 of the 17 events the first prices sum to 2.4-6.5
+  instead of about 1: placeholder prices without a market behind them. Only the big internationals (sums 1.05-1.24) had a real market.
+- **H43, complete sets, hourly quotes, fees included:**
+
+| Event | Hours | Buy all: lowest | Sell all: median / highest | Sell all above $1 |
+|---|---|---|---|---|
+| Kalshi, Worlds 2026 (16) | 1,136 | $1.14 | 0.94 / 1.05 | 0.4% of hours, at most 3 h in a row |
+| Kalshi, MSI 2026 (11) | 637 | $1.09 | 0.94 / 1.04 | 4.7%, at most 5 h |
+| Kalshi, DCGI 2026 (12) | 460 | $1.05 | 0.74 / 0.96 | never |
+| Polymarket US, EWC 2026 (16) | 123 | $8.75 | 0.11 / 1.31 | 4.1%, last day only |
+| Polymarket US, Worlds 2026 (19) | 773 | $5.67 | 0.97 / 2.37 | 45%, but see below |
+
+  Polymarket US shows display prices that go stale: 0.50 when nobody quotes, and bids above the ask (TES bid 0.48, ask 0.08 on October 19). Without crossed quotes the set brings about $1.00-1.05 in the first two weeks. Order sizes are unknown.
+  Selling a set of 19 means buying 19 NO contracts for about $18 to win about 5c a month later: **about 0.3% a month** before any slippage. Open 2027 events on international Polymarket: buying costs at least $1.11; selling brought more than $1 only for LCK 2027 Season (at most 1.016 before fees, money tied up until autumn).
+- **Looks at 2026: 5** (H44 one, two descriptive price bands, H43 on two venues), the cap.
+
+## Part P (2026-12-23): M3, fan and region bias. Rules written before any outcome is looked at
+
+- **Popularity of a team** = mean over its 2025 matches of log(1 + match volume), Polymarket series-winner markets, at least 3 matches. The previous year only, so never the same match. There is no 2024 volume, so 2025 can't be tested; everything is a look at 2026 (at most 3).
+- **Sample:** 2026 series in which both teams have a popularity. One row per series: Kalshi's price if there is one, else Polymarket US, else international Polymarket; mid price 6 h before the start, at most 6 h old, no game in between.
+- **H45 (look 1):** logistic regression of the outcome on logit(price) and the popularity difference (in standard deviations), no intercept. Popular teams are overpriced if its coefficient is negative with the 90% interval (whole match days resampled) below 0.
+- **H46 (look 2):** the same at international events between teams of different regions, plus the difference in region popularity (mean of the region's teams). Overpriced if that coefficient's interval is below 0. Fewer than 60 such series: reported as too few, no verdict.
+- **Does it matter (look 3, only if one of them holds):** the average mispricing in cents over the quarter of matches with the largest difference, against half the spread plus the fee. Smaller: noted and closed.
+
+**M3 results (2026-12-23). Closed: no fan bias.**
+- 74 teams have a 2025 popularity (263 Polymarket series). 644 series of 2026 on 235 days have both teams (632 at Kalshi's price).
+- **H45: not shown.** Popularity difference: +0.000 [-0.155, +0.165] per standard deviation next to the price. At a 50% price the interval allows at most about 4c per standard deviation; the best estimate is zero.
+- **H46: too few** international series between regions (43, minimum 60), not run. It can be tested again after the 2027 internationals, with 2026 volumes as popularity.
+- Looks at 2026: 1. Total about **513**.
+- Seen on the way, not a hypothesis: the weight on logit(price) is 0.80 [0.67, 0.95] in this sample of well-known teams, so favourites were priced somewhat too high in 2026. The blend already shrinks the price.
