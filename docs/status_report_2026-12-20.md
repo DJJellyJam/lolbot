@@ -1,6 +1,6 @@
 # lolbot: status report for review
 
-**Date:** 2026-12-23 (thirteenth update: part M; first version 2026-12-20)
+**Date:** 2026-12-23 (fourteenth update: model search; first version 2026-12-20)
 **Looks at 2026 market results so far:** about 470 (kept current in every update; see section 8).
 **Purpose:** research a model that estimates win probabilities for professional League of Legends matches and compares them with prediction-market prices (Kalshi, Polymarket and Polymarket US), to find betting edges.
 **Status:** research and paper-trading tooling only. No orders have ever been placed. The user plans to trade the 2027 season with real money on Kalshi and Polymarket US; that needs a change to the ground rules and an order layer that doesn't exist yet (section 9).
@@ -25,14 +25,15 @@ to `data/reports/FIRST_MARKET.md`, which is repeated at the top of the weekly su
 
 The primary betting rule is unchanged and everything is paper only.
 
-**Running now** (10:18 local, 2026-12-23)
+**Running now** (18:10 local, 2026-12-23)
 
 | Task | Status |
 |---|---|
-| Price logger, every 10 minutes | 68 runs since 2026-12-22 23:12, no failures, longest gap 10 minutes |
-| Update watcher, every 10 minutes | 66 runs, no failures, longest gap 13 minutes; now also runs the first-market check |
-| Daily update, 07:30 and 19:30 | Last run 07:30 today, succeeded; next 19:30 |
+| Price logger, every 10 minutes | 115 runs since 2026-12-22 23:12, no failures, longest gap 10 minutes |
+| Update watcher, every 10 minutes | 108 completed runs, no failures. Longest gap 20 minutes, around 10:53, when my Leaguepedia download was using up the shared rate limit; fixed the same morning |
+| Daily update, 07:30 and 19:30 | Last run 07:30 today, succeeded; next 19:30 today |
 | Paper picks | Start 2027-01-02. No primary picks expected before February |
+| Model search and Leaguepedia history | Finished 15:34 and 15:31; nothing left running |
 
 **1. H42, the early-listing test (strategy 5c), amended before any 2027 data**
 
@@ -79,12 +80,13 @@ Simulated with 2026's spread, chance of passing the whole test:
 The majors lean towards underreaction at 2, 5 and 10 minutes. That is one split of several on the same matches, so it is a hint and nothing more. Bo3 and Bo5 were split only at 2 minutes, because of the 10-look cap. Nothing goes to the shadow book.
 
 **From the user**
-1. Are you a Kalshi member?
-2. Read polymarket.us/tos, sections 5 and 7. If they forbid this logging, it stops or we ask permission.
-3. The lid test, then `powershell -ExecutionPolicy Bypass -File scripts\wake_check.ps1`.
-4. By January 15: any objection to the 94% final read.
+1. By January 15: adopt the proposed model ("B average", top of this report) or keep the current one? Recommended: adopt, after the live version passes its checks.
+2. Are you a Kalshi member?
+3. Read polymarket.us/tos, sections 5 and 7. If they forbid this logging, it stops or we ask permission.
+4. The lid test, then `powershell -ExecutionPolicy Bypass -File scripts\wake_check.ps1`.
+5. By January 15: any objection to the 94% final read.
 
-**Next:** M2 (futures) and M3 (fan and region bias).
+**Next:** M2 (futures) and M3 (fan and region bias), not started. If you approve the new model: its live version and checks come first.
 
 **What changed in the twelfth update (part L, outside review; 95 new looks; details in the research log):**
 - **Reliability:** updates wait for the network, retry, and are run again when killed; the freshness guard is per team; the logger keeps full order books from first sight and already runs.
@@ -223,6 +225,7 @@ The majors lean towards underreaction at 2, 5 and 10 minutes. That is one split 
 | | Price resolution | 15-minute buckets for newer match-winner markets. For props and per-game markets, mostly 5-minute, 30-minute or **3-hour** buckets. This is a mid or last-trade series, not an order book. |
 | Leaguepedia (public Cargo API) | Roster changes, 2027 tournament rosters, match schedules, coach moves (7,501 since mid-2023), team redirects | **Complete.** Now signed in with the user's bot password: 2 seconds between requests, slowing down after rate limits. |
 | | **Game scoreboards** (new): results, lineups, picks and bans, basic player stats | All of 2026 (Jan 1 – Dec 22). Used to fill days OE hasn't published yet. |
+| | **Game scoreboards 2020–2025** (new, stored separately, not used by the model) | All 72 months of games; player rows for 23 of 72 months. Used to count the games OE lacks. |
 | Polymarket US (public gateway, no key) | LoL match markets (series 33) | 1,873 markets (1,845 events, Apr 15 – Nov 14 2026), 1,872 settled. 89.4% matched to OE; results agree 99.9%. |
 | | 1-minute price history with real YES and NO asks | 4.93M points. Median spread 1¢; quotes wider than 15¢ are dropped. |
 | Live price snapshots (`price_logger`) | Prices plus full order books of every LoL match market on Kalshi and Polymarket US from the first run that sees it (Polymarket: top 10 levels within 48 hours) | **Running since 2026-12-22**, every 10 minutes. No LoL match market has been open yet; tested on open Kalshi Dota 2 and Polymarket US NFL markets. |
@@ -313,6 +316,16 @@ The majors lean towards underreaction at 2, 5 and 10 minutes. That is one split 
   - **H18 market efficiency by league** as a blend input. Which leagues the market prices worse isn't stable between halves of 2026 (correlation +0.15), and out of sample it adds nothing (0.5517 vs 0.5515).
 - **H8** (does the Leaguepedia schedule reveal the game-1 blue side?): no. The listed Team1 is the game-1 blue side only 49.1% of the time, so the side intercept stays off.
 - **Post-draft model (H13).** Per game, the patch strength of the champions actually picked improves on the pre-draft probability: 2024–25 −0.0013 log loss (t −4.0), 2026 −0.0017 (t −3.2). Proficiency on the picked champion and bans add nothing. The gain is small: 0.6068 → 0.6056 per game.
+
+**Proposed, not adopted (model search, 2026-12-23):** the average of a retuned LightGBM and a logistic regression. It was not run on 2026, so it has no row above.
+
+| Same series, honest lineups | Current model | Proposed | Difference [90%] |
+|---|---|---|---|
+| 2024–25, all series (n=11,010) | 0.5712 | 0.5615 | −0.0097 [−0.0118, −0.0075] |
+| 2024–25, minor leagues (n=8,102) | 0.5796 | 0.5705 | −0.0091 [−0.0116, −0.0065] |
+| 2022–23, minor leagues (n=11,505; used to choose it) | 0.5969 | 0.5903 | −0.0067 [−0.0084, −0.0049] |
+
+The 0.5712 differs slightly from the 0.5710 above because calibration here uses only earlier data.
 
 ## 5. Betting results
 
@@ -632,9 +645,10 @@ These figures pay the YES price. The live rule books the cheaper route, which sa
 3a. **Leaguepedia stand-in: done (50% recovered); tournament names fixed (part F).** LEC and CBLOL names all map (2026-12-22). Re-run `lp_bridge names` once the LCK Cup, LPL and LCS schedules are posted.
 4. **Regular-season Bo5:** excluded from picks. A future fix would need information the market has (lineups, international-event form), not a recalibration.
 4a. **Cross-venue:** best execution, arbitrage, the two-venue blend, the divergence filter and follow the leader are all closed. One question stays open for the depth logs: were the Polymarket US quotes on series Kalshi wasn't pricing fillable?
-4b. **Order of work (user, part M, 2026-12-23):** H42 amendment and January readiness are done except the wake test and the late schedules; M1 (repricing between games) is done, no edge. Next: M2 (futures, at most 5 looks) and M3 (fan and region bias, at most 3 looks). M4 is replaced by the major-league shadow book (`docs/strategy_2027.md`, 5d). **M5 (market making) is dropped** until depth logs show it could pay. After the freeze: the kills and prop models against Kalshi's Worlds 2026 markets.
+4b. **Order of work (user, part M, 2026-12-23):** H42 amendment and January readiness are done except the wake test and the late schedules; M1 (repricing between games) is done, no edge. The model search ran the same day and proposes a new model (your decision). Next: M2 (futures, at most 5 looks) and M3 (fan and region bias, at most 3 looks). M4 is replaced by the major-league shadow book (`docs/strategy_2027.md`, 5d). **M5 (market making) is dropped** until depth logs show it could pay. After the freeze: the kills and prop models against Kalshi's Worlds 2026 markets.
 5. **Possible later work:**
-   - a league-strength offset built into the hybrid rating instead of the GBM (H17 came closest of part C but failed on calibration);
+   - a league-strength offset built into the hybrid rating: now part of the proposed model (model search);
+   - adding the minor-league games OE lacks to the ratings: low priority, only 1.5% are missing in 2024–25;
    - updating `CLAUDE.md` to describe the pipeline, which needs the user's OK.
 6. **Real money (the user's plan for the 2027 season).** Needs the user's explicit change to the ground rules (no orders, no trading accounts) and API keys the user creates and stores outside the repo. Proposed order layer: maximum stake per bet, daily loss limit, total exposure cap, a kill-switch file, dry-run by default, and every "scale up" condition of the evaluation plan (`docs/strategy_2027.md`, 5a), which at 2026 volumes is not before about October 2027. No order-layer work now (user, part K).
 6a. **Laptop from now on:** keep it plugged in and signed in. The tasks are set to wake it (your OK, 2026-12-22); on battery Windows blocks wake timers.
@@ -642,9 +656,9 @@ These figures pay the YES price. The live rule books the cheaper route, which sa
 
 ## 10. Current state
 
-- **Code:** committed and pushed. New in part M: `h42.py`, `season_report.py`, `season_monitor.py`, `first_market.py`, `scripts/wake_check.ps1`, `scripts/replay_report.py`, and in `scripts/research/` `h42_power.py`, `season_change.py`, `horse_race_2025.py`, `listing_lead.py`, `between_games.py`. New in part K: `runs.py`, `scripts/dry_run_live.py`, and the live, logger and downloader fixes. New in part J: `scripts/research/partj_common.py`, `totals_timing.py`, `bo2_threeway.py`, `maker_test.py`, `coverage.py`, `alias_check.py`, `eval_power.py`, `fetch_partj.py`, and the exact-fee option in `backtest.kalshi_fee`. New in part H: `scripts/research/entry_check.py`, `entry_gap.py`, `entry_capacity.py`, `openers.py`, `mapping_check.py`; the Polymarket US timestamp fix in `polyus.py`; the schedule confirmation in `live.py`. New in part G: `scripts/research/entry_timing.py` (and its diagnostics, placebos and `live_replay_preds.py`), `single_venue.py`, `accuracy_by_time.py`, entry timing and the busy-team guard in `live.py`, `scripts/run_paper_picks.ps1`, and the `daily.py` changes. New in part F: `scripts/research/cross_venue.py`, `follow_leader.py`, `KNOWN_LEAGUES` and `lp_bridge names`, the event-league label in `live.py`, and `docs/strategy_2027.md`. New in part E: `API_TAKER_THETA` in `polyus.py`, `--polyus-theta` in `backtest.py`, the KXLOLGAME 1-minute backfill in `market_history.py`, the regular-season Bo5 guard in `live.py`, stand-in variants in `lp_bridge.py`, and study scripts in `scripts/research/`. New in the third update: `polyus.py`, `gdrive.py`, `lp_bridge.py`, `daily.py`, and Polymarket US in `matching.py`, `backtest.py`, `live.py` and `price_logger.py`. Setup steps are in `docs/automation_setup.md`; `docs/research_log.md` records every experiment.
+- **Code:** committed and pushed. New for the model search: `scripts/search/`. New in part M: `h42.py`, `season_report.py`, `season_monitor.py`, `first_market.py`, `scripts/wake_check.ps1`, `scripts/replay_report.py`, and in `scripts/research/` `h42_power.py`, `season_change.py`, `horse_race_2025.py`, `listing_lead.py`, `between_games.py`. New in part K: `runs.py`, `scripts/dry_run_live.py`, and the live, logger and downloader fixes. New in part J: `scripts/research/partj_common.py`, `totals_timing.py`, `bo2_threeway.py`, `maker_test.py`, `coverage.py`, `alias_check.py`, `eval_power.py`, `fetch_partj.py`, and the exact-fee option in `backtest.kalshi_fee`. New in part H: `scripts/research/entry_check.py`, `entry_gap.py`, `entry_capacity.py`, `openers.py`, `mapping_check.py`; the Polymarket US timestamp fix in `polyus.py`; the schedule confirmation in `live.py`. New in part G: `scripts/research/entry_timing.py` (and its diagnostics, placebos and `live_replay_preds.py`), `single_venue.py`, `accuracy_by_time.py`, entry timing and the busy-team guard in `live.py`, `scripts/run_paper_picks.ps1`, and the `daily.py` changes. New in part F: `scripts/research/cross_venue.py`, `follow_leader.py`, `KNOWN_LEAGUES` and `lp_bridge names`, the event-league label in `live.py`, and `docs/strategy_2027.md`. New in part E: `API_TAKER_THETA` in `polyus.py`, `--polyus-theta` in `backtest.py`, the KXLOLGAME 1-minute backfill in `market_history.py`, the regular-season Bo5 guard in `live.py`, stand-in variants in `lp_bridge.py`, and study scripts in `scripts/research/`. New in the third update: `polyus.py`, `gdrive.py`, `lp_bridge.py`, `daily.py`, and Polymarket US in `matching.py`, `backtest.py`, `live.py` and `price_logger.py`. Setup steps are in `docs/automation_setup.md`; `docs/research_log.md` records every experiment.
 - **Scheduled tasks:** `lolbot-daily-update` (07:30 and 19:30, from 2026-12-22), `lolbot-price-logger` (every 10 minutes since 2026-12-22), `lolbot-update-watch` (every 10 minutes since 2026-12-23) and `lolbot-paper-picks` (every 10 minutes from 2027-01-02). All need Windows signed in.
 - **Sign-ins:** Google Drive (tested: download through a copy, copy deleted, nothing left in Drive) and Leaguepedia, both set up by the user.
 - **Downloads:** all complete, including Polymarket US history, the 2026 Leaguepedia scoreboards and Kalshi 1-minute KXLOLGAME and minor-league KXLOLTOTALMAPS (July–October) candles.
-- **Running:** nothing. The scheduled update of 2026-12-22 19:30 was killed by a shutdown; the new watcher ran it again on 2026-12-23 05:34 UTC, all steps passed. The scheduled 07:30 update on 2026-12-23 also succeeded.
-- **Next:** season-change monitor and January–March analysis scripts (section 9, 4b).
+- **Running:** only the scheduled tasks. The model search finished on 2026-12-23 at 15:34. The scheduled update of 2026-12-22 19:30 was killed by a shutdown; the new watcher ran it again on 2026-12-23 05:34 UTC, all steps passed. The scheduled 07:30 update on 2026-12-23 also succeeded.
+- **Next:** your decision on the proposed model, then M2 and M3 (section 9, 4b).
