@@ -2071,3 +2071,34 @@ Nothing here changes the live model, the strategy or the scheduled tasks. Code: 
 - Luck: best screen -0.0058 against an expected best of -0.0017 (5%: -0.0035) if no setting were better.
 - Leak test: results and stats from 2023-06-14 on scrambled; ratings and form up to the cutoff unchanged (difference exactly 0).
 - OE lacks 3,220 of 52,145 minor-league games in leagues it covers, but only 228 of 15,463 in 2024-25. Player rows: 23 of 72 months stored.
+
+## Part N (2026-12-23): adoption gates for "B average" (rules written before any gate was run)
+
+User's order: adopt B for 2027 **only if all four gates pass**; no further OK needed then. If any fails, the current model stays and B runs in the shadow book.
+B is fixed as in `data/search/finalists.json` (seed 7, no retuning). "Current" = trpr settings (`engine.BASE`) in the same code. Nothing here is live until the gates are read.
+
+**Common definitions**
+- **Update times:** 07:30 and 19:30 America/Chicago, every day. A game is in an update if it ended (start + length) at least 1 hour before it (time for a scoreboard to be posted). An update's predictions can be used
+  15 minutes after it. "h hours before" = the newest update usable at start - h.
+- **As-of prediction:** ratings, league offsets, team form, player form, experience, patch features and last lineups from the games in that update only; roster moves dated at least 24 h before the update (the live rule, day precision).
+  Patch = the league's last known patch, as live. Training: monthly, on games up to 3 days before the month, so no training game is later than any bet time.
+- **Calibration:** one slope per best-of, refitted monthly on earlier fresh-data predictions (as in the search); the same slopes are used on stale predictions, as live does. Slopes refitted on equally stale predictions are shown as a check, without a verdict.
+- **Difference:** B minus current on the same series; 90% interval, whole match days resampled (4,000 draws, seed 1). Minor = not in `evaluate.MAJOR_LEAGUES`.
+- **Check first:** with every game before the start available, the as-of code must reproduce the search code's features.
+
+| Gate | Test | Pass |
+|---|---|---|
+| 1. Stale data | 2024-25, as of 6, 24 and 48 h before every series | minor leagues, at 24 h **and** at 48 h: interval entirely below 0. 6 h is reported only |
+| 2. Fresh year | 2026 to date, search setup (roster-adjusted lineups 6 h before, results up to the start), walk-forward from 2023, run once | minor-league log loss interval entirely below 0, **and** calibration error (10 bins) not higher on minor leagues **and** not higher on all series |
+| 3. Market | 2026 minor leagues, Kalshi and Polymarket US, 24 h and 6 h before; as-of predictions; price at most 6 h old; series where a team plays in between left out. Blends "price + model" without intercept, one per model, venue and time, fitted on earlier 2026 months (at least 150 series, all leagues, the existing recipe) | pooled over the four cells (one row per series, venue and time): log loss of B's blend not above the current blend's. Interval and full-period weights are reported only |
+| 4. Live parity | the live code against the as-of code at the same update times and with the same training games, at least 200 series | every series probability within 0.001; stand-in rows have tower margin and league on every game and agree with OE where both exist; unit tests and both dry runs (2026-07-21T06:03, 2026-08-05T06:03) pass with B |
+
+- Gate 1 uses series where a team plays again between the update and the start as well (live would block them); results without those are shown next to it, without a verdict. Not modelled: the newest rows come from Leaguepedia and lack gold
+  and XP differences at 10-20 minutes. That applies to both models.
+- All four are run whatever the first ones show. 2024-25 is reopened only for gate 1, on the user's order.
+
+**H35 with B (report only, once; it can't decide adoption).** `entry_fresh.py` mechanics with all part L corrections: previous match ended + 5 min, predictions at each 00:30 / 12:30 UTC update from finished games, trained on all games
+up to then, calibration from 2024-25, Polymarket US fee 0.11, July-October 2026. Blend weights per model from earlier months. The current model runs through the same code as a check against the published 137 bets +23.3% and 197 bets +41.7%.
+Reported: bets, ROI, CLV, overlap, results on bets only one model makes; majors as a diagnostic.
+
+**Looks at 2026 market results:** every row of gate 3 and H35 counts. Gate 2 uses results but no prices; it is counted as well.
