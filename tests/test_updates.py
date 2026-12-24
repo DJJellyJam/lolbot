@@ -135,5 +135,31 @@ class Logger(unittest.TestCase):
         self.assertIn("error", P.kalshi_books(["a"])["a"])
 
 
+class LeaguepediaTurns(unittest.TestCase):
+    def test_background_download_waits_for_scheduled_tasks(self):
+        import os, tempfile, time
+        from pathlib import Path
+        from unittest import mock
+        from lolbot import leaguepedia as LP
+        with tempfile.TemporaryDirectory() as tmp:
+            f, naps = Path(tmp) / "leaguepedia_scheduled", []
+
+            def nap(s):  # sleeping makes the stamps older
+                naps.append(s)
+                for p in Path(tmp).iterdir():
+                    os.utime(p, (p.stat().st_mtime - s,) * 2)
+            with mock.patch.multiple(LP, TURNS=Path(tmp), BACKGROUND=False, _session={"pace": 0.0}, _last=[-1e9]), mock.patch.object(LP.time, "sleep", nap):
+                LP.take_turn()
+                self.assertTrue(f.exists())
+                self.assertEqual(naps, [])
+                LP.BACKGROUND = True
+                LP.take_turn()
+                self.assertGreaterEqual(sum(naps), LP.YIELD_S - 5)
+                os.utime(f, (time.time() - 1000,) * 2)
+                t = f.stat().st_mtime
+                LP.take_turn()
+                self.assertEqual(f.stat().st_mtime < time.time() - 900, True)  # the background job leaves no scheduled stamp
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,21 +16,25 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 |---|---|---|
 | Market | `KXLOLGAME` series winner | LoL series winner (`esports_match_winner` / `moneyline`) |
 | Price paid | the cheaper of two routes to the same outcome, each with the Kalshi taker fee ceil(0.07·p·(1−p)): YES on the team at its ask, or NO on the opponent's market at 1 − that market's YES bid | ask + taker fee 0.11·p·(1−p) (app rate, conservative; the API rate 0.0695 is recorded too) |
-| Probability | blend of market mid and model, on logits: 0.710·mid + 0.363·model | 0.736·mid + 0.328·model |
+| Probability | blend of market mid and model, on logits: 0.641·mid + 0.403·model | 0.675·mid + 0.360·model |
 | Scope | minor leagues only (not in `evaluate.MAJOR_LEAGUES`) | same |
 | Minimum edge | 6¢ after the fee, **measured on the YES cost**; the cheaper route only lowers the booked price, it never creates a pick | 6¢ after the fee |
 | Price limits | all-in cost between 2¢ and 98¢, bid–ask spread of 15¢ or less | same |
 | Settlement | $1 / $0; a voided match at the venue's settlement value | same |
 | Sides | the YES side of each team's market | both sides (YES ask or NO ask) |
 
-- **What the backtest says** (July–October 2026, all corrections of part L; the same data has been looked at about 470 times): Kalshi **137 bets,
-  +23.3%** [+11.5, +34.3]; Polymarket US at the 0.11 fee **197 bets, +41.7%** [+29.6, +53.0]. **The expectation for 2027 stays about 0%** on Kalshi, and for Polymarket US as in
+- **What the backtest says** (July–October 2026, model B, all corrections of part L; 2026 has been looked at about 507 times): Kalshi **146 bets,
+  +22.1%** [+11.8, +32.2]; Polymarket US at the 0.11 fee **198 bets, +41.5%** [+30.6, +52.6]. The previous model through the same code: 145 bets, +21.7%, and 207 bets, +39.1%. **The expectation for 2027 stays about 0%** on Kalshi, and for Polymarket US as in
   section 5: these returns come from one good period, sizes were unknown, and January–June 2026 showed no edge.
-- **Model:** `trpr` (live training on all games before the run), calibrated with the
-  per-best-of side-neutral Platt fitted on 2024–25 (`trprroster`). Roster moves and patch
-  features computed live. No refits of the model's inputs during the season.
-- **Blend weights:** the values in `data/paper/strategy.json` (created 2026-12-21, fitted on
-  Jan–Nov 2026). Not refitted monthly; frozen for the season.
+- **Model (since 2026-12-23):** `bavg`, "B average": the equal average on the logit scale of a LightGBM and a logistic regression, each with its own
+  player and team ratings (margin of victory, league strengths, a fading newcomer factor); code and settings in `lolbot.bmodel`. Trained live on all
+  games before the run. Calibration: one slope per best-of from the walk-forward predictions of 2024–25 (Bo1 1.079, Bo3 0.864, Bo5 0.646). Adopted because it
+  passed the four gates of part N, not because of betting results. No refits of settings, slopes or weights during the season.
+- **Reference model:** the previous model `trpr` runs beside it all season on the same markets, guards, edge and timing, with its own unchanged weights
+  (Kalshi 0.710 / 0.363, Polymarket US 0.736 / 0.328), picks and settlement (`data/paper/reference_*.jsonl`). It is never part of the primary results. The weekly summary
+  compares the two on the same matches: log loss of the model and of the blend with 90% intervals, all picks, and the picks only one of them made.
+- **Blend weights:** the values in `data/paper/strategy.json` (refitted for `bavg` on 2026-12-23 with the same
+  method as before: all of 2026, price and prediction 6 h before the start; `scripts/search/weights.py`). Not refitted monthly; frozen for the season.
 - **Timing (H27, part G; checked in part H):** markets are checked every 10 minutes from 48 h
   to 30 minutes before the start (`--min-lead 0.5 --max-lead 48`; H35, adopted by the user
   2026-12-22); a series is picked the
@@ -139,7 +143,7 @@ the all-series measures and reported separately.
 | M1 | CLV per pick | closing mid − cost, and closing bid − cost (cents). Close = last usable quote before the start, at most 60 min old |
 | M2 | Log loss | market mid vs model vs frozen blend on the same series, paired differences with 90% CI |
 | M3 | Calibration | slope of outcome on logit(p), no intercept, for the model and the blend; 1 = right |
-| M4 | Horse race | logistic regression of the outcome on logit(mid) and logit(model), no intercept; the model's weight with 90% CI (2026: 0.363, SE 0.087 on 1,499 Kalshi series) |
+| M4 | Horse race | logistic regression of the outcome on logit(mid) and logit(model), no intercept; the model's weight with 90% CI (2026: 0.40 ± 0.12 for `bavg`; 0.363 for the previous model, on which the table below is based) |
 | M5 | ROI | flat 1 unit per pick, 90% bootstrap CI |
 
 **How long each needs** (one-sided 5% test, 80% power, 2026 spreads and 2026 Kalshi volumes; weeks
@@ -205,6 +209,8 @@ is a check that the logging works, not a verdict.) Per venue, season to date:
 - **Faster polling of new listings (B5) isn't worth it:** see the research log, part L.
 
 ## 5c. Early listings: pre-registered test H42 (written 2026-12-23)
+
+*Since part N the primary picks, and so this sample, come from model `bavg`. The rules are unchanged. The user accepted the 94% final interval on 2026-12-23.*
 
 **Why.** In the 2026 backtest the Polymarket US profit came from matches Kalshi wasn't quoting yet: 128 bets, +61%, 37.6 of
 43.9 units; with Kalshi quoting, 109 bets, +11.8% [−2.9, +25.8]. (An outside review, reading one Kalshi contract
@@ -293,6 +299,10 @@ Bug fixes that make the code do what this file says are allowed and are dated be
 changes which matches are picked, at what price or stake, needs the user's OK.
 
 ## Change log
+
+- 2026-12-23: part N, on the user's instruction. **Model changed to "B average" (`bavg`)** after it passed all four adoption gates (research log, part N); slopes and blend weights refitted for it. Edge (6¢), timing, guards and stakes are unchanged.
+  The previous model runs all season as a paired reference with its own weights, picks and settlement. H42 uses `bavg`'s picks; its 94% final read is accepted.
+  Bug fixes in the live code, both models: patch results were missing for upcoming matches; a team's second upcoming match counted the first one as played; lineup overlap was 0 instead of 5 for a team without a known lineup.
 
 - 2026-12-23: part M, on the user's instruction. H42 (5c) amended before any 2027 data: dollar-weighted price test at the fill price, interim read at 40 picks,
   final interval 94%. Section 1 quotes the corrected backtest. Picks also log the book levels within 2¢ and the team keys. **The primary rule is unchanged.**

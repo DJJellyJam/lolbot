@@ -26,7 +26,7 @@ STATS = {"result": "winrate", "kda": "kda", "kp": "kp", "golddiffat15": "gd15", 
          "dpm": "dpm", "cspm": "cspm"}
 
 
-def player_states(pg: pd.DataFrame) -> pd.DataFrame:
+def player_states(pg: pd.DataFrame, halflife: float | None = None) -> pd.DataFrame:
     """Per player-game: the player's form INCLUDING that game (state after it), career games
     including it, and games for that team including it."""
     p = pg[["gameid", "date", "player_key", "team_key", "result", "kills", "deaths", "assists", "teamkills",
@@ -39,7 +39,7 @@ def player_states(pg: pd.DataFrame) -> pd.DataFrame:
     cols = list(STATS.values())
     p["winrate"] = p["winrate"].astype(float)
     p = p.sort_values(["player_key", "date", "gameid"], kind="stable").reset_index(drop=True)
-    ewm = (p.groupby("player_key", sort=False)[cols].ewm(halflife=P_HALFLIFE, ignore_na=True).mean()
+    ewm = (p.groupby("player_key", sort=False)[cols].ewm(halflife=halflife or P_HALFLIFE, ignore_na=True).mean()
              .reset_index(level=0, drop=True))
     st = p[["player_key", "team_key", "date"]].copy()
     for c in cols:
@@ -112,8 +112,11 @@ def roster_adjusted(last: pd.DataFrame, rc: pd.DataFrame, pg: pd.DataFrame, lead
     tp = pg[["team_key", "teamname"]].dropna().drop_duplicates()
     oe_team_names = tp.groupby("team_key")["teamname"].agg(lambda s: set(norm(x) for x in s)).to_dict()
     pl = (pg[["player_key", "playername", "team_key", "date"]].dropna(subset=["playername"])
-            .sort_values("date").drop_duplicates(["player_key", "team_key"], keep="last"))
-    pl["base"] = pl["playername"].map(_base)
+            .sort_values("date", kind="stable"))
+    # Every game stays in (fixed 2026-12-23, part N): keeping only the last one per player and team made a player who
+    # still plays there years later look unknown in a backtest. Live never saw later games, so it doesn't change.
+    pl["base"] = pl["playername"].map({x: _base(x) for x in pl["playername"].unique()})
+    pl = pl[pl["base"].isin({_base(x) for x in rc["player"].dropna().unique()})]
     by_name = {k: d for k, d in pl.groupby("base")}
 
     rc = rc[rc["role"].fillna("").str.lower().isin(LP_ROLE)].copy()
@@ -123,7 +126,7 @@ def roster_adjusted(last: pd.DataFrame, rc: pd.DataFrame, pg: pd.DataFrame, lead
     starter = ~rc["role_modifier"].fillna("").str.lower().str.contains("sub|trainee|stand", regex=True)
     rc = rc[starter | (rc["direction"].str.lower() == "leave")]
     lp_teams = rc["team_norm"].unique()
-    rc_by_team = {t: d.sort_values("date") for t, d in rc.groupby("team_norm")}
+    rc_by_team = {t: d.sort_values("date", kind="stable") for t, d in rc.groupby("team_norm")}
 
     team_cache: dict[str, set] = {}
 
@@ -160,12 +163,12 @@ def roster_adjusted(last: pd.DataFrame, rc: pd.DataFrame, pg: pd.DataFrame, lead
             # Leaguepedia dates have day precision and in-season substitutions are often
             # dated the match day (sometimes retro-dated), so only use moves dated at least
             # a full day before the bet.
-            ch = pd.concat([rc_by_team[n] for n in names]) if len(names) > 1 else rc_by_team[next(iter(names))]
+            ch = pd.concat([rc_by_team[n] for n in sorted(names)]) if len(names) > 1 else rc_by_team[next(iter(names))]
             ch = ch[ch["date"] <= bet_time - pd.Timedelta(hours=24)]
             if prev_date is not None and pd.notna(prev_date):
                 ch = ch[ch["date"] >= prev_date.normalize()]
             changed = False
-            for r in ch.sort_values("date").itertuples(index=False):
+            for r in ch.sort_values("date", kind="stable").itertuples(index=False):
                 pk = oe_player(r.base, team_key, bet_time)
                 if r.direction.lower() == "leave":
                     for pos, cur in list(lineup.items()):

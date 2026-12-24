@@ -153,7 +153,7 @@ def load_paper(name: str, out: str, q: Quotes, starts: dict | None = None) -> pd
     d = pd.DataFrame(read_jsonl(PAPER / f"{name}.jsonl"))
     if d.empty:
         return d
-    if name == "considered":
+    if name.endswith("considered"):
         d = d[d["kind"] == "all_series"].reset_index(drop=True)
     s = {(x["market"], x["team"], x["ts"]): x["won"] for x in read_jsonl(PAPER / f"{out}.jsonl")}
     d["won"] = [s.get(k, np.nan) for k in zip(d["market"], d["team"], d["ts"])]
@@ -252,6 +252,34 @@ def series_stats(d: pd.DataFrame) -> dict | None:
             "slope_model": (sm[0][0], sm[1][0]), "slope_blend": (sb[0][0], sb[1][0]), "weight_model": (w[1], se[1]), "weight_mid": (w[0], se[0])}
 
 
+def paired(C: pd.DataFrame, R: pd.DataFrame, P: pd.DataFrame, RP: pd.DataFrame, names=("primary", "reference")) -> list[str]:
+    """The two models on the same matches and markets (part N): which one is better, model alone and blended with the price."""
+    out = ["| Venue | Leagues | Series | Primary / reference: model log loss | Primary better by | Blend log loss | Primary's blend better by |", "|---|---|---|---|---|---|---|"]
+    ll = lambda p, y: -(y * np.log(np.clip(p, .01, .99)) + (1 - y) * np.log(np.clip(1 - p, .01, .99)))
+    if len(C) and len(R):
+        j = C.merge(R[["venue", "market", "team", "p_model", "p_blend"]], on=["venue", "market", "team"], suffixes=("", "_r"))
+        j = j[j["won"].isin([0.0, 1.0]) & j["p_model"].notna() & j["p_model_r"].notna() & ~j["opener"].astype(bool)]
+        j = j.sort_values("team").drop_duplicates(["venue", "event"])
+        for (v, maj), d in j.groupby(["venue", "major"]):
+            y, day, cell = d["won"].to_numpy(float), d["start"].dt.date, []
+            for c in ("p_model", "p_blend"):
+                a, b = (ll(d[k].astype(float).to_numpy(), y) for k in (c, c + "_r"))
+                x, lo, hi = h42.boot_mean(b - a, np.ones(len(d)), day, 0.90, 4000)
+                cell += [f"{a.mean():.4f} / {b.mean():.4f}", f"{x:+.4f} [{lo:+.4f}, {hi:+.4f}]" if len(d) >= 20 else "too few"]
+            out.append(f"| {v} | {'major' if maj else 'minor'} | {len(d)} | " + " | ".join(cell) + " |")
+    out += ["", "| Group | Bets | CLV vs mid | CLV vs bid | ROI, flat | Median $ within 1¢ | $50 or more |", "|---|---|---|---|---|---|---|"]
+    k = lambda d: set(zip(d["venue"], d["event"], d["team"])) if len(d) else set()
+    a, b = k(P), k(RP)
+    for v in ("kalshi", "polyus"):
+        for n, d, other in (("primary", P, b), ("reference", RP, a)):
+            d = d[d["venue"] == v] if len(d) else d
+            both = np.array([x in other for x in zip(d["venue"], d["event"], d["team"])], bool) if len(d) else None
+            out.append(bets_line(f"{v}, {n}: all picks", d))
+            if len(d):
+                out.append(bets_line(f"{v}, {n}: only this model picked it", d[~both]))
+    return out
+
+
 def fixed_6h(cons: pd.DataFrame, min_edge: float = 0.06) -> pd.DataFrame:
     """Part K shadow (b): the same rule at one fixed time, about 6 h before the start."""
     if cons.empty:
@@ -322,7 +350,7 @@ def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = Tru
         e = P[P["lead_h"] > 24]
         L.append(bets_line("picks 24–48 h before (half stake; full stake doubles their weight, not their ROI)", e))
     L += ["", "## Accuracy on every series (6 h before the start, bet or not)", "",
-          "| Venue | Leagues | Series | Log loss market / model / blend | Blend better by | Model slope | Blend slope | Model weight (2026: 0.36) |", "|---|---|---|---|---|---|---|---|"]
+          "| Venue | Leagues | Series | Log loss market / model / blend | Blend better by | Model slope | Blend slope | Model weight (2026: 0.40) |", "|---|---|---|---|---|---|---|---|"]
     st: dict = {}
     if len(C):
         for (v, maj, op), d in C.groupby(["venue", "major", "opener"]):
@@ -330,6 +358,9 @@ def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = Tru
             nm = f"| {v} | {'major' if maj else 'minor'}{', openers' if op else ''} | {s['n']} "
             L.append(nm + "| too few | | | | |" if "market" not in s else nm + f"| {s['market']:.4f} / {s['model']:.4f} / {s['blend']:.4f} | "
                      f"{s['gain_blend'][0]:+.4f} [{s['gain_blend'][1]:+.4f}, {s['gain_blend'][2]:+.4f}] | " + " | ".join(f"{a:.2f} ± {1.645 * b:.2f}" for a, b in (s["slope_model"], s["slope_blend"], s["weight_model"])) + " |")
+    RP, RC = load_paper("reference_picks", "reference_settled", Q, starts), load_paper("reference_considered", "reference_considered_settled", Q, starts)
+    if len(RC) or len(RP):
+        L += ["", "## Primary model against the reference model (same matches; openers left out)", "", *paired(C, RC, P, RP)]
     L += ["", "## Could the picks have been filled?", ""]
     B = pd.concat([x for x in (P, S.assign(venue="polyus, shadow") if len(S) else S) if len(x)], ignore_index=True) if len(P) or len(S) else P
     if len(B):

@@ -4,6 +4,7 @@
 Blocks go to data/search/prep/. Row order = games sorted by date, gameid. Alt lineups (each series' first game):
 'last' = the team's previous lineup, 'roster' = that plus Leaguepedia moves known 6 h before (moves exist from mid-2023).
 """
+import os
 import sys
 from pathlib import Path
 
@@ -12,8 +13,9 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-PROC, OUT = ROOT / "data" / "processed", ROOT / "data" / "search" / "prep"
-END = pd.Timestamp("2026-01-01", tz="UTC")
+# Part N (adoption gates) sets these three to a frozen copy that includes 2026; the search itself never does.
+PROC, OUT = Path(os.environ.get("LOLBOT_SEARCH_PROC", ROOT / "data" / "processed")), Path(os.environ.get("LOLBOT_SEARCH_PREP", ROOT / "data" / "search" / "prep"))
+END = pd.Timestamp(os.environ.get("LOLBOT_SEARCH_END", "2026-01-01"), tz="UTC")
 POS = ["top", "jng", "mid", "bot", "sup"]
 T_HL, P_HL = (4, 6, 8, 12, 18, 28, 45), (5, 10, 16, 25, 40, 70)
 

@@ -57,7 +57,10 @@ def patch_features(games: pd.DataFrame) -> pd.DataFrame:
     grp = t.groupby(["team", "patch"], sort=False)
     t["patch_games"] = grp.cumcount()                      # games on this patch before this one
     # mean residual on this patch so far (pre-game), shrunk toward 0 with 3 pseudo-games
-    cs = grp["resid"].cumsum() - t["resid"].fillna(0)
+    # (missing residuals count as 0: a plain cumsum is empty on an upcoming match's row, so until 2026-12-23
+    # the live value was always missing while the backtest had it)
+    r0 = t["resid"].fillna(0)
+    cs = r0.groupby([t["team"], t["patch"]], sort=False).cumsum() - r0
     t["patch_resid"] = cs / (t["patch_games"] + 3)
     # adaptation skill: EWM of residuals over the team's EARLY games on previous patches
     t["is_early"] = t["patch_games"] < EARLY

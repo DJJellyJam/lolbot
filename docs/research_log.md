@@ -2102,3 +2102,72 @@ up to then, calibration from 2024-25, Polymarket US fee 0.11, July-October 2026.
 Reported: bets, ROI, CLV, overlap, results on bets only one model makes; majors as a diagnostic.
 
 **Looks at 2026 market results:** every row of gate 3 and H35 counts. Gate 2 uses results but no prices; it is counted as well.
+
+**Notes made while building the gate code, before gate 1 or 3 results existed:**
+- **Backtest fault found:** `lineups.roster_adjusted` kept only each player's last-ever game per team, so in a 2024 backtest a player who still plays for that team in 2026 looked unknown after a listed roster move ("new:gumayusi").
+  Live is not affected (it never sees later games). It touches both models alike, in the 3.5% of team lineups that roster moves change. Fixed; ties between moves on the same day are now broken in listing order instead of at random. Gates 1, 3, 4 and H35 use the
+  fixed rule. Gate 2 was run in the search setup as registered, with the old lineups.
+- **Live fault found:** `patch_resid` was always empty for upcoming matches (pandas' cumsum returns NaN on a row without a result), so live predictions differed slightly from the backtest. To be fixed with gate 4, for both models.
+- The as-of code reproduces the search's inputs when every game before the start is known, except for those lineups and for matches without a patch (as-of uses the league's last patch, as live does).
+
+**Results, gates 1-3 (each run once, 2026-12-23):** difference = B minus current, log loss, 90% interval over match days.
+
+| Gate | Sample | Current | B | Difference | ECE | Result |
+|---|---|---|---|---|---|---|
+| 1, 24 h | 2024-25 minor, n 8,102 | 0.5917 | 0.5829 | -0.0088 [-0.0117, -0.0059] | 0.0239 -> 0.0234 | pass |
+| 1, 48 h | same | 0.5946 | 0.5857 | -0.0089 [-0.0119, -0.0060] | 0.0263 -> 0.0234 | pass |
+| 1, 6 h (no verdict) | same | 0.5845 | 0.5753 | -0.0092 [-0.0121, -0.0065] | 0.0220 -> 0.0222 | - |
+| 2 | 2026 minor, n 3,026 | 0.5428 | 0.5314 | -0.0114 [-0.0172, -0.0062] | 0.0258 -> 0.0217 | pass |
+| 2, all leagues | 2026, n 4,520 | 0.5575 | 0.5494 | -0.0081 [-0.0123, -0.0040] | 0.0221 -> 0.0171 | pass |
+| 3, pooled | 3,769 rows, 2026 minor | 0.5326 (blend) | 0.5307 (blend) | -0.0019 [-0.0051, +0.0014] | - | pass (rule: not higher) |
+
+- Gate 1: the gain does not shrink with older data (-0.0092, -0.0088, -0.0089). The worry that B leans more on fresh results is not confirmed.
+- Gate 3 per cell (market / market + current / market + B): Kalshi 24 h 0.5503 / 0.5270 / 0.5258; Kalshi 6 h 0.5415 / 0.5347 / 0.5330; Polymarket US 24 h 0.5278 / 0.5216 / 0.5182; 6 h 0.5472 / 0.5413 / 0.5394.
+  B is lower in all four cells, but every interval includes 0: **next to the price, B is not shown to be better, only not worse.** The same matches appear in up to four cells.
+- Weight on the model next to the price (whole 2026, all leagues; current -> B): Kalshi 24 h 0.57 -> 0.59, 6 h 0.37 -> 0.40; Polymarket US 24 h 0.35 -> 0.37, 6 h 0.34 -> 0.36 (each about +-0.12 to 0.17).
+- Looks at 2026: gate 2 counts 3, gate 3 counts 5 (four cells and the pooled figure): about 478 so far.
+
+**Gate 4, first comparison: did NOT match.** 417 series, 7 busy updates each in February, May and August 2026: 381 agreed to about 1e-8, 36 differed by more than 0.001 (up to 0.31). Every input was compared for the worst updates; two causes, both faults:
+- **Live fault (both models), fixed:** with two upcoming matches of the same team in the window, the later one counted the earlier, unplayed one as a game (rest days, number of games, patch results). The busy-team guard already keeps such matches from being picked,
+  but their logged probabilities were wrong. Matches are now split into rounds in which each team appears once (`live._rounds`).
+- **Reference fault, fixed:** for a team without any known game, the as-of code looked up roster moves with a team name that only later data contains. Live can't know that name. This touched 2,351 of 46,590 gate rows and 281 of 8,407 H35 rows. Those rows were predicted again;
+  all other rows' inputs had to stay identical. Gates 1 and 3 are computed again on the corrected rows and both versions are reported.
+- **Second live fault, fixed:** for a team without a known lineup, "players kept from the last lineup" was 0 in live and 5 in training (an empty slot is NaN, which counts as true in Python). It touches only matches with a team that has never played (`live._overlap`).
+- **Gates 1 and 3 on the corrected rows** (B minus current, 90% interval; the verdicts don't change):
+
+| Gate | First run | Corrected |
+|---|---|---|
+| 1, 6 h | -0.0092 [-0.0121, -0.0065] | -0.0122 [-0.0154, -0.0090] |
+| 1, 24 h | -0.0088 [-0.0117, -0.0059] | -0.0118 [-0.0151, -0.0086]; 0.5967 -> 0.5849, ECE 0.0280 -> 0.0242 |
+| 1, 48 h | -0.0089 [-0.0119, -0.0060] | -0.0123 [-0.0157, -0.0090]; 0.6001 -> 0.5877, ECE 0.0312 -> 0.0251 |
+| 3, pooled | -0.0019 [-0.0051, +0.0014] | -0.0020 [-0.0052, +0.0013]; 0.5327 -> 0.5307 |
+
+  Per cell after the correction (market + current / market + B): Kalshi 24 h 0.5277 / 0.5256, 6 h 0.5351 / 0.5328; Polymarket US 24 h 0.5193 / 0.5166, 6 h 0.5414 / 0.5407. Without the lineup it couldn't have known, both models are worse on first-ever matches, the current one more.
+  The repeat of gate 3 counts as 5 more looks at 2026: about 483.
+- The live feature code is also about 5 times faster now (form only for the teams and players in the matches), with identical output on 60 matches for both models.
+
+**Gate 4 on the final code: PASS.** 417 of 417 series agree within 0.0000002 (rule: 0.001, at least 200 series). 39 unit tests pass; both dry runs (2026-07-21, 2026-08-05) pass with B as primary and the previous model as reference. Leaguepedia stand-in rows, four windows of 2026,
+2,166 games: tower margin and league filled in every game; of the 2,121 games also in OE the league and winner always agree, the tower margin is the same in 88-100% and within 1 in 95-100%.
+
+**All four gates passed: B is adopted for 2027** (`data/paper/strategy.json`, `docs/strategy_2027.md`). The previous model stays as the paired reference.
+The new weights were fitted exactly as the old ones: the same script gives 0.7098 / 0.3628 for the previous model on Kalshi.
+
+**H35 with B, run once (report only, not a reason for or against):** July-October 2026, all corrections of part L.
+
+| Scope, venue | Current, published | Current, this code | B | CLV current / B | Same contract | Only current bets | Only B bets |
+|---|---|---|---|---|---|---|---|
+| Minor, Kalshi | 137, +23.3% | 145, +21.7% [+10.9, +33.2] | 146, +22.1% [+11.8, +32.2] | +3.0c / +3.4c | 106 | 38, +8.6% [-14.5, +31.5] | 39, +13.2% [-4.1, +29.5] |
+| Minor, Polymarket US | 197, +41.7% | 207, +39.1% [+27.7, +49.9] | 198, +41.5% [+30.6, +52.6] | +10.1c / +12.2c | 158 | 45, +12.8% [-11.2, +35.8] | 36, +20.3% [-3.0, +43.0] |
+| Major, Kalshi (diagnostic) | 41, -12.2% | 43, -6.1% [-29.6, +16.5] | 42, -15.0% [-37.4, +8.1] | +1.1c / +2.7c | 30 | 13, -9.3% | 12, -39.0% |
+| Major, Polymarket US (diagnostic) | 51, +1.4% | 52, -3.7% [-27.6, +20.4] | 48, -0.4% [-24.7, +24.9] | +4.0c / +3.6c | 41 | 11, +6.2% | 7, +38.9% |
+
+- The two models bet almost the same matches and earn almost the same. On the bets only one of them makes, no minor-league interval excludes 0. **Nothing here shows that B bets better.**
+- "This code" differs from the published run because of the three model-input faults fixed above and the fixed roster rule.
+- Looks at 2026: 24 rows here, about **507** in total.
+
+**Part N, overnight job: rules, written before it runs (2026-12-23)**
+- **B2, wider ranges.** 2022-23 only; never 2024-25 or 2026. Every prediction uses data as of the newest update usable 24 h before the start, trained monthly as in gate 1; slopes from earlier as-of predictions. New ranges: k_league 8-160, hl_team 1-6, hl_player 40-300,
+  leaves 2-12; the other settings move only a little, inside their old ranges. First each of the four settings alone across its range, then random neighbours of B's two members (half-yearly refits), the best 25 of each in full.
+  **Clear winner** (may run as a 2027 shadow, never replaces the model before the freeze): the pair chosen on one half of the weeks beats B on the other half by at least 0.001 on minor leagues, pooled over both directions, with the 90% interval below 0.
+- **B3, extra leagues in the ratings.** Only when the Leaguepedia player rows are complete, 2022-23 only: B's ratings with and without games of competitions OE doesn't cover; the same training games, features and settings. Names are checked first: at least 95% of the players in games
+  that both sources have must map to the same OE player, otherwise the test isn't run. Useful if minor-league log loss improves with the 90% interval below 0; series with a newcomer are reported apart.

@@ -39,8 +39,37 @@ UA = {"User-Agent": "lolbot-research/0.1 (read-only; esports statistics research
 PACE = 10.0  # seconds between requests, anonymous
 PACE_LOGGED_IN = 2.0
 SECRETS = Path(os.environ.get("LOLBOT_SECRETS", Path.home() / ".lolbot"))
+TURNS = ROOT / "data" / "status"
+BACKGROUND = False       # set by long unattended downloads: they give way to every other program
+YIELD_S = 90.0           # a background request waits until the scheduled tasks have been silent this long
 _last = [0.0]
 _session: dict = {}
+
+
+def _age(name: str) -> float:
+    try:
+        return time.time() - (TURNS / name).stat().st_mtime
+    except OSError:
+        return 1e9
+
+
+def take_turn() -> None:
+    """Request pacing shared by all programs on this machine. Scheduled tasks go first: each of their requests leaves a
+    time stamp, and background downloads wait while one is fresh. Never fails a task: a stamp that can't be written is ignored."""
+    while BACKGROUND and 0 <= _age("leaguepedia_scheduled") < YIELD_S:
+        time.sleep(5)
+    for _ in range(100):
+        wait = max(_session["pace"] - (time.monotonic() - _last[0]), PACE_LOGGED_IN - max(_age("leaguepedia_any"), 0))
+        if wait <= 0:
+            break
+        time.sleep(wait)
+    _last[0] = time.monotonic()
+    for n in ("leaguepedia_any",) if BACKGROUND else ("leaguepedia_any", "leaguepedia_scheduled"):
+        try:
+            TURNS.mkdir(parents=True, exist_ok=True)
+            (TURNS / n).touch()
+        except OSError:
+            pass
 
 
 def _credentials() -> tuple[str, str] | None:
@@ -98,10 +127,7 @@ def cargo(tables: str, fields: str, where: str = "", order_by: str = "", join_on
         url = API + "?" + urllib.parse.urlencode(q)
         op = _opener()
         for attempt in range(5):
-            wait = _session["pace"] - (time.monotonic() - _last[0])
-            if wait > 0:
-                time.sleep(wait)
-            _last[0] = time.monotonic()
+            take_turn()
             try:
                 with op.open(urllib.request.Request(url, headers=UA), timeout=60) as r:
                     d = json.load(r)

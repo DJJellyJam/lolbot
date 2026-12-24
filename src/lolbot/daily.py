@@ -182,6 +182,7 @@ def steps(now: datetime) -> list[tuple[str, list[str], bool]]:
         ("hybrid ratings", ["lolbot.ratings", "--no-tune"], True),
         ("features", ["lolbot.features"], True),
         ("patch features", ["lolbot.extra_features", "patch"], True),
+        ("model B features", ["lolbot.bmodel", "build"], True),
         ("Leaguepedia roster moves", ["lolbot.leaguepedia", "rosterchanges", "--since", roster_since], False),
         ("Leaguepedia schedule", ["lolbot.leaguepedia", "recent"], False),
         # Next season's tournaments and rosters (team identity for rebuilt rosters), weekly.

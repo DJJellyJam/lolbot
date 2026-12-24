@@ -46,14 +46,14 @@ def _team_stats(tg: pd.DataFrame) -> pd.DataFrame:
     return s
 
 
-def team_form(tg: pd.DataFrame) -> pd.DataFrame:
+def team_form(tg: pd.DataFrame, halflife: float | None = None) -> pd.DataFrame:
     s = _team_stats(tg).sort_values(["team_key", "date", "gameid"], kind="stable")
     stat_cols = [c for c in s.columns if c not in ("team_key", "gameid", "side", "date")]
     g = s.groupby("team_key", sort=False)
     prev = g[stat_cols].shift(1)                       # exclude the current game
     prev["team_key"] = s["team_key"].values
     ewm = (prev.groupby("team_key", sort=False)[stat_cols]
-               .ewm(halflife=HALFLIFE, ignore_na=True).mean()
+               .ewm(halflife=halflife or HALFLIFE, ignore_na=True).mean()
                .reset_index(level=0, drop=True))
     out = s[["team_key", "gameid", "side", "date"]].copy()
     for c in stat_cols:
@@ -74,9 +74,9 @@ def team_form(tg: pd.DataFrame) -> pd.DataFrame:
 P_HALFLIFE = 10  # games, per player
 
 
-def player_form(pg: pd.DataFrame) -> pd.DataFrame:
+def player_form(pg: pd.DataFrame, halflife: float | None = None, basic: bool = False) -> pd.DataFrame:
     """Per (gameid, side): lineup averages of each player's PRIOR-game form (career,
-    across teams), experience, newcomers, and overlap with the team's last lineup."""
+    across teams), experience, newcomers, and overlap with the team's last lineup. basic: without the per-position and champion-pool columns."""
     p = pg[["gameid", "side", "date", "player_key", "team_key", "result", "kills", "deaths",
             "assists", "teamkills", "golddiffat15", "xpdiffat15", "csdiffat15", "damageshare",
             "earnedgoldshare", "vspm", "dpm", "cspm"]].copy()
@@ -94,7 +94,7 @@ def player_form(pg: pd.DataFrame) -> pd.DataFrame:
     prev = g[cols].shift(1)
     prev["player_key"] = p["player_key"].values
     ewm = (prev.groupby("player_key", sort=False)[cols]
-               .ewm(halflife=P_HALFLIFE, ignore_na=True).mean()
+               .ewm(halflife=halflife or P_HALFLIFE, ignore_na=True).mean()
                .reset_index(level=0, drop=True))
     for c in cols:
         p[f"pf_{c}"] = ewm[c].values
@@ -110,14 +110,15 @@ def player_form(pg: pd.DataFrame) -> pd.DataFrame:
     side["p_newcomers"] = p.assign(n=(p["p_games_team"] < 5).astype(int)).groupby(["gameid", "side"])["n"].sum()
 
     # Position-by-position form (mid vs mid, ...), for the stats that differ most by role.
-    pos = pg[["gameid", "side", "player_key", "position"]].drop_duplicates(["gameid", "side", "player_key"])
-    pr = p.merge(pos, on=["gameid", "side", "player_key"], how="left")
-    pr = pr[pr["position"].isin(["top", "jng", "mid", "bot", "sup"])]
-    role_cols = ["pf_gd15", "pf_csd15", "pf_kda", "pf_dmgshare", "pf_winrate"]
-    wide = pr.pivot_table(index=["gameid", "side"], columns="position", values=role_cols + ["p_games"],
-                          aggfunc="first")
-    wide.columns = [f"p_{pos_}_{c.replace('pf_', '')}" for c, pos_ in wide.columns]
-    side = side.join(wide)
+    pos = None if basic else pg[["gameid", "side", "player_key", "position"]].drop_duplicates(["gameid", "side", "player_key"])
+    if not basic:
+        pr = p.merge(pos, on=["gameid", "side", "player_key"], how="left")
+        pr = pr[pr["position"].isin(["top", "jng", "mid", "bot", "sup"])]
+        role_cols = ["pf_gd15", "pf_csd15", "pf_kda", "pf_dmgshare", "pf_winrate"]
+        wide = pr.pivot_table(index=["gameid", "side"], columns="position", values=role_cols + ["p_games"],
+                              aggfunc="first")
+        wide.columns = [f"p_{pos_}_{c.replace('pf_', '')}" for c, pos_ in wide.columns]
+        side = side.join(wide)
 
     # Roster overlap with the same team's previous game.
     lu = (p.groupby(["gameid", "side"]).agg(team_key=("team_key", "first"), date=("date", "first"),
@@ -128,6 +129,8 @@ def player_form(pg: pd.DataFrame) -> pd.DataFrame:
                             for a, b in zip(lu["players"], prev_lu)]
     side = side.join(lu.set_index(["gameid", "side"])["p_overlap_prev"])
 
+    if basic:
+        return side.reset_index()
     # Champion pool vs current patch meta (lolbot.champions).
     from lolbot.champions import pool_features
     side = side.join(pool_features(pg).set_index(["gameid", "side"]))

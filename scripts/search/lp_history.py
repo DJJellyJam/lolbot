@@ -1,7 +1,7 @@
 """JOB 1: Leaguepedia game scoreboards 2020-2025 into data/leaguepedia/history/ (never merged into the live tables).
 
 One parquet per month and table, so a rerun resumes. Games first (needed for the missing-games table), then player rows.
-Writes data/search/missing_games.csv after the games and again at the end. Hard stop: --stop HH:MM local.
+Writes data/search/missing_games.csv after the games and again at the end. Hard stop: --stop HH:MM today or a full local time (2026-12-25T18:00).
 """
 import argparse
 import sys
@@ -75,7 +75,7 @@ def missing():
 
 def polite():
     """Slower than the live client (its 2 s pace hit the rate limit), and silent while the update watcher asks (minutes x3-x5)."""
-    LP.PACE_LOGGED_IN, LP.PACE = 8.0, 20.0
+    LP.PACE_LOGGED_IN, LP.PACE, LP.BACKGROUND = 8.0, 20.0, True  # gives way to scheduled tasks (LP.take_turn)
     opener = LP._opener
 
     def wrapped():
@@ -90,7 +90,7 @@ def main():
     ap.add_argument("--stop", default="15:30")
     a = ap.parse_args()
     polite()
-    stop = datetime.combine(datetime.now().date(), datetime.strptime(a.stop, "%H:%M").time())
+    stop = datetime.fromisoformat(a.stop) if "T" in a.stop else datetime.combine(datetime.now().date(), datetime.strptime(a.stop, "%H:%M").time())
     OUT.mkdir(parents=True, exist_ok=True)
     months = pd.date_range("2020-01-01", "2025-12-01", freq="MS", tz="UTC")
     failed = []
@@ -101,7 +101,7 @@ def main():
                 f = OUT / f"{pre}_{m0:%Y-%m}.parquet"
                 if f.exists():
                     continue
-                if datetime.now() >= stop:
+                if datetime.now() >= stop:  # a finished month is stored, so a rerun goes on from here
                     log("STOP: time limit;", pre, "incomplete")
                     break
                 try:

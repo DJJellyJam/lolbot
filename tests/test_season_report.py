@@ -61,5 +61,22 @@ class Files(unittest.TestCase):
         self.assertIsNone(R.condense(dict(venue="polymarket_us", market_type="futures")))
 
 
+class Paired(unittest.TestCase):
+    def test_better_model_is_named_and_picks_are_split(self):
+        rng = np.random.default_rng(0)
+        n = 200
+        d = pd.DataFrame(dict(venue="kalshi", market=[f"m{i}" for i in range(n)], event=[f"e{i}" for i in range(n)], team="A", major=False, opener=False,
+                              start=pd.date_range("2027-03-01", periods=n, freq="6h", tz="UTC"), p_model=.7, p_blend=.7, won=(rng.random(n) < .7).astype(float),
+                              cost=.5, close_mid=.55, close_bid=.54, usd_1c=60.))
+        r = d.assign(p_model=.3, p_blend=.7)
+        out = "\n".join(R.paired(d, r, d.head(3), d.iloc[1:5]))
+        row = next(x for x in out.splitlines() if x.startswith("| kalshi | minor"))
+        self.assertIn("| 200 |", row)
+        self.assertRegex(row, r"\| \+0\.\d+ \[\+")           # the primary is better, interval above 0
+        self.assertIn("+0.0000 [+0.0000, +0.0000]", row)        # equal blends
+        self.assertIn("| kalshi, primary: only this model picked it | 1 (", out)
+        self.assertIn("| kalshi, reference: only this model picked it | 2 (", out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,12 +13,13 @@ sys.path.insert(0, str(ROOT / "src"))
 from lolbot.evaluate import MAJOR_LEAGUES, ece, series_prob  # noqa: E402
 from lolbot.gbm import INTERNATIONAL                          # noqa: E402
 
-PREP = ROOT / "data" / "search" / "prep"
+PREP = Path(os.environ.get("LOLBOT_SEARCH_PREP", ROOT / "data" / "search" / "prep"))
 POS = ["top", "jng", "mid", "bot", "sup"]
 AWAY = INTERNATIONAL | {"EM", "AC", "CCWS", "DCGI", "WSCI", "ASI", "CT"}   # events, not a team's home league
 WINDOWS = {"search": ("2021-07-01", "2022-01-01", "2024-01-01"),           # first prediction, scored from, scored to
            "confirm": ("2023-01-01", "2024-01-01", "2026-01-01"),
-           "old": ("2024-01-01", "2024-01-01", "2026-01-01")}
+           "old": ("2024-01-01", "2024-01-01", "2026-01-01"),
+           "fresh": ("2023-01-01", "2026-01-01", "2027-01-01")}  # part N, gate 2
 TEST = bool(os.environ.get("LOLBOT_SEARCH_TEST"))  # code test: the "confirmation" is then a slice of the search years
 if TEST:
     WINDOWS["confirm"] = ("2022-07-01", "2023-07-01", "2024-01-01")

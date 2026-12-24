@@ -15,6 +15,7 @@ from lolbot.evaluate import MAJOR_LEAGUES
 from lolbot.polyus import taker_fee
 
 ap = argparse.ArgumentParser(); ap.add_argument("when"); ap.add_argument("--steps", type=int, default=2)
+ap.add_argument("--strategy", default="data/paper/strategy.json", help="strategy file to test (model, reference, weights)")
 ap.add_argument("--force-bo2", default=None, help="team whose matches the schedule should call Bo2 (guard test)")
 a = ap.parse_args()
 NOW = [pd.Timestamp(a.when, tz="UTC")]
@@ -81,7 +82,8 @@ def fake_get(url, params=None):
 
 tmp = Path(tempfile.mkdtemp(prefix="lolbot_dry_"))
 (tmp / "data").mkdir(); shutil.copytree(LP, tmp / "data/leaguepedia"); (tmp / "paper").mkdir()
-shutil.copy("data/paper/strategy.json", tmp / "paper/strategy.json")
+shutil.copy(a.strategy, tmp / "paper/strategy.json"); CFG = json.loads(Path(a.strategy).read_text(encoding="utf-8")); MODEL = CFG.get("model", "trpr")
+print("primary model:", MODEL, "| reference:", (CFG.get("reference") or {}).get("model"))
 sc = pd.read_parquet(LP / "schedule.parquet"); sc["start"] = pd.to_datetime(sc.start, utc=True)
 sc = sc[(sc.start >= NOW[0].floor("D") - pd.Timedelta(days=10)) & (sc.start < NOW[0].floor("D") + pd.Timedelta(days=4))].copy()
 sc.loc[sc.start > NOW[0] - pd.Timedelta(hours=3), ["Winner", "Team1Score", "Team2Score"]] = None  # not played yet
@@ -139,7 +141,7 @@ check("half stake beyond 24 h", np.allclose(p.stake, ((0.125 * p.edge / (1 - p.y
 z = k.dropna(subset=["p_model"])  # a Bo2 has no two-way probability
 z = z.merge(z, left_on=["event", "team"], right_on=["event", "vs"])
 check("team probabilities sum to 1", len(z) and np.allclose(z.p_model_x + z.p_model_y, 1, atol=1e-3))
-lr = pd.read_parquet("data/processed/live_replay_preds.parquet"); mt = pd.read_parquet(MK / "matched.parquet")
+lr = pd.read_parquet(f"data/processed/live_replay_preds{'' if MODEL == 'trpr' else '_' + MODEL}.parquet"); mt = pd.read_parquet(MK / "matched.parquet")
 mt = mt[(mt.venue == "kalshi") & mt.series_id.notna()].drop_duplicates("market").set_index("market")
 j = k.assign(sid=k.market.map(mt.series_id), key=k.market.map(mt.oe_team_key)).merge(lr, left_on="sid", right_on="series_id")
 d = (j.p_model - np.where(j.key == j.team_a, j.p_series_a, 1 - j.p_series_a)).abs()
@@ -158,8 +160,17 @@ check("picks carry the part L fields", all(k in x for x in pk for k in new) and 
 check("dollars at the signal price", all(abs(x["usd_0c"] - 100 * x["price"]) < 0.6 and x["usd_0c"] < x["usd_1c"] < x["usd_2c"] for x in pk))
 check("kalshi_live agrees with the Kalshi quotes", all(x["kalshi_live"] for x in pk if x["venue"] == "kalshi"), f"Polymarket US picks with Kalshi quoting: {sum(bool(x['kalshi_live']) for x in pk if x['venue'] == 'polyus')} of {sum(x['venue'] == 'polyus' for x in pk)}")
 sh = lines("shadow_picks.jsonl")
+if CFG.get("reference"):
+    rp, rc = lines("reference_picks.jsonl"), lines("reference_considered.jsonl")
+    rk = [(x["venue"], x["event"]) for x in rp]
+    check("reference model: own picks, one per venue and series", len(rk) == len(set(rk)), f"{len(rk)} picks, {len(set(rk) & set(keys))} of them also picked by the primary")
+    six = lambda c: {(x["venue"], x["market"], x["team"]): x["p_model"] for x in c if x["kind"] == "all_series"}
+    p1, p2 = six(cons), six(rc); same = [k for k in p1 if k in p2 and p1[k] is not None and p2[k] is not None]
+    check("reference model: same all-series rows, its own probabilities", set(p1) == set(p2) and (not same or any(p1[k] != p2[k] for k in same)), f"{len(p1)} rows, mean difference {np.mean([abs(p1[k] - p2[k]) for k in same]) if same else 0:.3f}")
 check("shadow book: majors only, never a pick", all(x["major"] and not x["pick"] and x["venue"] == "polyus" for x in sh), f"{len(sh)} rows {[x['book'] for x in sh]}")
 NOW[0] += pd.Timedelta(days=4); L.settle(); s = lines("settled.jsonl")
+if CFG.get("reference"):
+    L.settle("reference_picks", "reference_settled"); check("reference model: every pick settles", len(lines("reference_settled.jsonl")) == len(rp))
 check("every pick settles", len(s) == len(pk), f"{len(s)} of {len(pk)}")
 won = {m: (final[m]["result"] == "yes") for m in final}
 check("settled result matches the venue", all(bool(x["won"]) == won[x["market"]] for x in s if x["venue"] == "kalshi" and not x["void"]))

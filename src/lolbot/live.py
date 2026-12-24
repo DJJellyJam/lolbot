@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
+from lolbot import bmodel
 from lolbot.evaluate import series_prob
 from lolbot.features import team_form
 from lolbot.gbm import PARAMS, TRAIN_START, _params, _predict, feature_frame
@@ -152,6 +153,9 @@ def _last_lineup(games: pd.DataFrame, team_key: str, before: pd.Timestamp) -> li
     return [r[f"{s}_{p}"] for p in POS]
 
 
+_ADJ: dict = {}
+
+
 def _roster_adjust_many(lineups: dict, games: pd.DataFrame, pg: pd.DataFrame, rc: pd.DataFrame,
                         asof: pd.Timestamp) -> dict:
     """lineups: {(gameid, side, team_key): [5 player keys]}. Applies announced roster moves
@@ -167,8 +171,29 @@ def _roster_adjust_many(lineups: dict, games: pd.DataFrame, pg: pd.DataFrame, rc
     got = {(g, s, p): k for g, s, p, k in zip(adj["gameid"], adj["side"], adj["position"], adj["player_key"])}
     return {key: [got.get((key[0], key[1], p)) for p in POS] for key in lineups}
 
+def _overlap(assumed: list, last: list) -> float:
+    """Players kept from the last lineup; 5 when no lineup is known (as in training). Empty slots can be None or NaN."""
+    a, b = ({x for x in lu if isinstance(x, str)} for lu in (assumed, last))
+    return float(len(a & b)) if a else 5.0
+
+
+def _rounds(m: pd.DataFrame) -> list[set]:
+    """Match ids in groups; no team is twice in a group."""
+    out: list[tuple[set, set]] = []
+    for g, a, b in zip(m["gameid"], m["team_a"], m["team_b"]):
+        for ids, teams in out:
+            if a not in teams and b not in teams:
+                break
+        else:
+            ids, teams = set(), set()
+            out.append((ids, teams))
+        ids.add(g)
+        teams |= {a, b}
+    return [ids for ids, _ in out]
+
+
 def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame, tg: pd.DataFrame,
-                 pg: pd.DataFrame, states: pd.DataFrame | None = None, use_roster: bool = True) -> pd.DataFrame:
+                 pg: pd.DataFrame, states: pd.DataFrame | None = None, use_roster: bool = True, model: str = "trpr") -> pd.DataFrame:
     """matchups: team_a, team_b (OE keys), start (UTC), best_of, league. Team A is put on
     blue; predictions are made side-neutral afterwards. Only data before `asof` is used."""
     games = games[games["date"] < asof]
@@ -177,14 +202,20 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
     m = matchups.reset_index(drop=True).copy()
     m["gameid"] = [f"live:{i}" for i in range(len(m))]
     m["series_id"] = m["gameid"]
+    m["start"] = pd.to_datetime(m["start"], utc=True).astype(games["date"].dtype)  # a mix of time units would lose the date type
 
     # 1) team form: append result-less team-game rows, run the same team_form.
     syn_tg = pd.concat([
         pd.DataFrame({"gameid": m["gameid"], "team_key": m["team_a"], "side": "Blue", "date": m["start"]}),
         pd.DataFrame({"gameid": m["gameid"], "team_key": m["team_b"], "side": "Red", "date": m["start"]}),
     ])
-    form = team_form(pd.concat([tg, syn_tg], ignore_index=True))
-    form = form[form["gameid"].isin(m["gameid"])]
+    b = model == "bavg"
+    mine = tg[tg["team_key"].isin(set(m["team_a"]) | set(m["team_b"]))]  # form is per team: the others aren't needed
+    # A team's second upcoming match must not count the first, unplayed one as a game (fixed 2026-12-23, part N):
+    # matches are split into rounds in which every team appears once.
+    rnd = _rounds(m)
+    form = pd.concat([team_form(pd.concat([mine, syn_tg[syn_tg["gameid"].isin(ids)]], ignore_index=True), bmodel.HL_TEAM if b else None)
+                      .loc[lambda d: d["gameid"].isin(ids)] for ids in rnd])
     fcols = [c for c in form.columns if c.startswith("f_")]
     blue = form[form["side"] == "Blue"].set_index("gameid")[fcols]
     red = form[form["side"] == "Red"].set_index("gameid")[fcols]
@@ -195,8 +226,6 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
         out[f"diff_{c[2:]}"] = blue[c] - red[c]
 
     # 2) player form for each team's last lineup.
-    if states is None:
-        states = player_states(pg)
     tgt, lineups = [], {}
     overlap = {}
     rcf = ROOT / "data" / "leaguepedia" / "roster_changes.parquet"
@@ -209,8 +238,12 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
     if rc is not None:
         # Same rule as the backtest (lineups.roster_adjusted): Leaguepedia moves dated at
         # least 24h before now and after the team's previous game.
-        adj = _roster_adjust_many(raw, games, pg, rc, asof)
-    ov = {k: (float(len(set(filter(None, adj[k])) & set(filter(None, raw[k])))) if any(raw[k]) else 5.0) for k in raw}
+        k = (asof, len(games), len(pg), len(rc), str(sorted((str(a), str(x)) for a, x in raw.items())))
+        if k not in _ADJ:  # the second model asks the same question in the same run
+            _ADJ.clear()
+            _ADJ[k] = _roster_adjust_many(raw, games, pg, rc, asof)
+        adj = _ADJ[k]
+    ov = {k: _overlap(adj[k], raw[k]) for k in raw}
     for r in m.itertuples(index=False):
         ka, kb = (r.gameid, "Blue", r.team_a), (r.gameid, "Red", r.team_b)
         la, lb = adj[ka], adj[kb]
@@ -220,6 +253,8 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
             for pos, pk in zip(POS, lu):
                 if isinstance(pk, str):
                     tgt.append((r.gameid, side, r.start, team, pk))
+    if states is None:
+        states = player_states(pg[pg["player_key"].isin({x[4] for x in tgt})], bmodel.HL_PLAYER if b else None)
     lf = lineup_features(states, pd.DataFrame(tgt, columns=["gameid", "side", "date", "team_key", "player_key"]))
     pcols = [c for c in lf.columns if c.startswith("p_")]
     for side, pre in (("Blue", "blue"), ("Red", "red")):
@@ -239,9 +274,13 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
     for i, (s, idx) in enumerate((("blue", 0), ("red", 1))):
         for j, pos in enumerate(POS):
             syn_g[f"{s}_{pos}"] = [lineups[g][idx][j] for g in m["gameid"]]
-    hp = run_hybrid(pd.concat([games, syn_g], ignore_index=True), _best_hybrid())
-    hp = hp.set_index("gameid").loc[out.index]
-    out["diff_rating"] = (hp["s_blue"] - hp["s_red"]).to_numpy()
+    if b:
+        rt = bmodel.rate_upcoming(games, tg, syn_g).loc[out.index]
+        out[list(rt.columns)] = rt
+    else:
+        hp = run_hybrid(pd.concat([games, syn_g], ignore_index=True), _best_hybrid())
+        hp = hp.set_index("gameid").loc[out.index]
+        out["diff_rating"] = (hp["s_blue"] - hp["s_red"]).to_numpy()
     # Playoff stage if the caller knows it (picks: market text / Leaguepedia schedule). The
     # flag barely moves predictions (2026 playoff openers: mean 0.0008, max 0.0034).
     out["playoffs"] = (m["playoffs"].astype(bool).to_numpy() if "playoffs" in m else False)
@@ -251,7 +290,10 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
         from lolbot.extra_features import patch_features
         lp = games.sort_values("date").groupby("league")["patch"].last()
         syn_p = syn_g.assign(patch=syn_g["league"].map(lp).fillna(games.sort_values("date")["patch"].iloc[-1]))
-        pf = patch_features(pd.concat([games, syn_p], ignore_index=True)).set_index("gameid")
+        teams = set(m["team_a"]) | set(m["team_b"])
+        g2 = games[games["blue_key"].isin(teams) | games["red_key"].isin(teams)]  # patch results are per team
+        pf = pd.concat([patch_features(pd.concat([g2, syn_p[syn_p["gameid"].isin(ids)]], ignore_index=True)).loc[lambda d: d["gameid"].isin(ids)]
+                        for ids in rnd]).set_index("gameid")
         for c in pf.columns:
             out[c] = pf.loc[out.index, c].to_numpy()
     out["lineup_a"] = [lineups[g][0] for g in out.index]
@@ -714,6 +756,43 @@ def add_depth(d: dict) -> dict:
         return {**d, "book_error": str(e)[:200]}
 
 
+def model_probs(model: str, mk: pd.DataFrame, mu: pd.DataFrame, now: pd.Timestamp, games, tg, pg) -> list[float]:
+    """Series win probability of each market row's team, from one of the two models."""
+    feats = features_for(mu, now, games, tg, pg, model=model)
+    if model == "bavg":
+        tr = bmodel.training_features()
+        pr = bmodel.predict(feats, tr[tr["date"] < now])
+    else:  # trains on games before `now` only; calibration is fitted on 2024-25
+        pr = predict(feats, final_model(now, pd.read_parquet(PROC / "game_features.parquet")), *calibrators())
+    pa = {(a, b): p for a, b, p in zip(pr["team_a"], pr["team_b"], pr["p_series_a"])}
+    return [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])]
+
+
+def log_track(res: pd.DataFrame, pre: str) -> None:
+    """Writes one model's rows. pre: "" for the primary model, "reference_" for the one that runs beside it."""
+    # NaN is not valid JSON
+    recs = [{k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in d.items()} for d in res.to_dict("records")]
+    # One pick per venue and series (event): the first time the edge appears is the bet
+    # (H27 entry timing); later runs never add a second bet on the same series.
+    pf, cf, sf_ = PAPER / f"{pre}picks.jsonl", PAPER / f"{pre}considered.jsonl", PAPER / "shadow_picks.jsonl"
+    new = [add_depth(d) for d in first_per_series([d for d in recs if d["pick"]], read_jsonl(pf))]
+    append_jsonl(pf, new)
+    depth = {(d["venue"], d["market"], d["team"]): d for d in new}
+    recs = [depth.get((d["venue"], d["market"], d["team"]), d) for d in recs]
+    append_jsonl(cf, rows_to_log(recs, read_jsonl(cf)))
+    if pre:
+        print(f"reference model: {len(new)} new picks -> {pf}")
+        return
+    # Shadow book (part L, B4; never a pick): the same rule for major leagues on Polymarket US, first
+    # edge per series. "major_early" = Kalshi not quoting; openers are logged too, flagged `opener`.
+    book = {False: "major_early", True: "major_kalshi_live", None: "major_kalshi_unknown"}
+    shadow = [add_depth({"book": book[d["kalshi_live"]], **d}) for d in
+              first_per_series([d for d in recs if d["shadow"]], read_jsonl(sf_))]
+    append_jsonl(sf_, shadow)
+    print(f"logged {len(new)} new paper picks ({int(res['pick'].sum()) - len(new)} already logged) -> {pf}; "
+          f"{len(shadow)} new shadow picks (no orders placed)")
+
+
 def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
           include_openers: bool = False, simulate: str | None = None) -> pd.DataFrame:
     from lolbot.backtest import kalshi_fee
@@ -725,7 +804,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     if not sf.exists():
         print("No frozen strategy yet: run `python -m lolbot.live strategy` first.")
         return pd.DataFrame()
-    strat = json.loads(sf.read_text(encoding="utf-8"))["venues"]
+    cfg = json.loads(sf.read_text(encoding="utf-8"))
     games = pd.read_parquet(PROC / "games.parquet")
     tg = pd.read_parquet(PROC / "team_games.parquet")
     pg = pd.read_parquet(PROC / "player_games.parquet")
@@ -805,12 +884,15 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                        "start": mu["start"].to_numpy(), "best_of": mu["best_of"].astype(int).to_numpy(),
                        "league": mu["league"].to_numpy(),
                        "playoffs": mu["playoffs"].astype(bool).to_numpy()})
-    feats = features_for(mu, now, games, tg, pg)
-    gf = pd.read_parquet(PROC / "game_features.parquet")
-    pr = predict(feats, final_model(now, gf), *calibrators())
-    # (final_model trains on games before `now` only; calibration is fitted on 2024-25)
-    pa = {(a, b): p for a, b, p in zip(pr["team_a"], pr["team_b"], pr["p_series_a"])}
-    mk["p_model"] = [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])]
+    # The primary model, and the reference model that runs beside it all season (part N): same markets and guards,
+    # its own blend weights, picks and settlement (files reference_*.jsonl). A failing reference never stops the primary.
+    primary, ref = cfg.get("model", LIVE_NAME), cfg.get("reference")
+    tracks = [("", model_probs(primary, mk, mu, now, games, tg, pg), cfg["venues"])]
+    if ref:
+        try:
+            tracks.append(("reference_", model_probs(ref["model"], mk, mu, now, games, tg, pg), ref["venues"]))
+        except Exception as e:
+            print(f"reference model {ref.get('model')}: ERROR {e!r}")
     # Freshness guard: one day of missing results costs +0.0076 series log loss (freshness
     # staleness test), about twice the roster-lineup gain. Per team (part L, 2026-12-23): a finished
     # Leaguepedia match of either team that is not in our games blocks the match, whatever newer games
@@ -849,8 +931,9 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     xf = ROOT / "data" / "prices" / "market_index.json"
     index = json.loads(xf.read_text(encoding="utf-8")) if xf.exists() else {}
     hours = lambda s: None if not s else round((now - pd.Timestamp(s)).total_seconds() / 3600, 2)
-    out = []
-    for r in mk.itertuples(index=False):
+    out: list[dict] = []
+    todo = [(pre, strat, r) for pre, p, strat in tracks for r in mk.assign(p_model=p).itertuples(index=False)]
+    for pre, strat, r in todo:
         s = strat.get(r.venue)
         if s is None:
             continue
@@ -890,7 +973,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                 alt = 1 - ob + float(kalshi_fee(np.array([1 - ob]))[0])
             use_alt = alt is not None and alt < cost - 1e-9
             price = (1 - ob) if use_alt else (r.ask if team == r.team else 1 - r.bid)
-            out.append({"ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
+            out.append({"track": pre, "ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
                         "event": r.event, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
                         "start": r.start.isoformat(), "team_key": r.team_key if team == r.team else r.opp_key,
@@ -911,32 +994,22 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                         "first_two_sided": seen_at.get("first_two_sided"),
                         "shadow": bool(signal and r.venue == "polyus" and r.league in MAJOR_LEAGUES),
                         "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
-    res = pd.DataFrame(out)
-    if res.empty:
-        return res
+    both = pd.DataFrame(out)
+    if both.empty:
+        return both
+    res = both[both["track"] == ""].drop(columns="track").reset_index(drop=True)
     show = res.sort_values(["pick", "edge"], ascending=False)
     print(show[["venue", "team", "vs", "league", "start", "p_model", "market_mid", "p_blend", "cost", "edge", "pick",
                 "stake"]].to_string(index=False))
     if log:
         PAPER.mkdir(parents=True, exist_ok=True)
-        # NaN is not valid JSON
-        recs = [{k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in d.items()} for d in res.to_dict("records")]
-        # One pick per venue and series (event): the first time the edge appears is the bet
-        # (H27 entry timing); later runs never add a second bet on the same series.
-        pf, cf, sf_ = PAPER / "picks.jsonl", PAPER / "considered.jsonl", PAPER / "shadow_picks.jsonl"
-        new = [add_depth(d) for d in first_per_series([d for d in recs if d["pick"]], read_jsonl(pf))]
-        append_jsonl(pf, new)
-        depth = {(d["venue"], d["market"], d["team"]): d for d in new}
-        recs = [depth.get((d["venue"], d["market"], d["team"]), d) for d in recs]
-        append_jsonl(cf, rows_to_log(recs, read_jsonl(cf)))
-        # Shadow book (part L, B4; never a pick): the same rule for major leagues on Polymarket US, first
-        # edge per series. "major_early" = Kalshi not quoting; openers are logged too, flagged `opener`.
-        book = {False: "major_early", True: "major_kalshi_live", None: "major_kalshi_unknown"}
-        shadow = [add_depth({"book": book[d["kalshi_live"]], **d}) for d in
-                  first_per_series([d for d in recs if d["shadow"]], read_jsonl(sf_))]
-        append_jsonl(sf_, shadow)
-        print(f"logged {len(new)} new paper picks ({int(res['pick'].sum()) - len(new)} already logged) -> {pf}; "
-              f"{len(shadow)} new shadow picks (no orders placed)")
+        log_track(res, "")
+        rf_ = both[both["track"] == "reference_"].drop(columns="track")
+        if len(rf_):
+            try:
+                log_track(rf_, "reference_")
+            except Exception as e:
+                print(f"reference model: ERROR while logging {e!r}")
     return res
 
 
@@ -962,7 +1035,7 @@ def settle(name: str = "picks", out: str = "settled") -> None:
     if not f.exists():
         print(f"no paper {name} yet")
         return
-    picks_ = [d for d in read_jsonl(f) if name != "considered" or d.get("kind") == "all_series"]
+    picks_ = [d for d in read_jsonl(f) if not name.endswith("considered") or d.get("kind") == "all_series"]
     done_f = PAPER / f"{out}.jsonl"
     done = {(d["market"], d["team"], d["ts"]) for d in read_jsonl(done_f)}
     new = []
@@ -997,7 +1070,7 @@ def settle(name: str = "picks", out: str = "settled") -> None:
         d = pd.DataFrame(allp)
         print(f"settled paper {name}: {len(d)}, flat-stake ROI {(d['won'] - d['cost']).sum() / d['cost'].sum():+.1%}, "
               f"won {d['won'].mean():.0%}; staked P&L {(d['stake'] * (d['won'] / d['cost'] - 1)).sum():+.2f}")
-        if name != "considered":
+        if not name.endswith("considered"):
             print("\n".join(group_lines(allp)))
     print(f"{len(new)} newly settled; {len(picks_) - len(allp)} still open")
 
@@ -1029,6 +1102,8 @@ def main(argv=None) -> int:
         settle()
         settle("shadow_picks", "shadow_settled")
         settle("considered", "considered_settled")  # every series, bet or not (strategy 5a)
+        settle("reference_picks", "reference_settled")
+        settle("reference_considered", "reference_considered_settled")
     return 0
 
 
