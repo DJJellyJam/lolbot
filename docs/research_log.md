@@ -2303,3 +2303,58 @@ same team, 56 are in full on Leaguepedia, 198 have no full scoreboard anywhere (
 **Added to the plan, before running:** arm "ids" = stand-in rows plus one ID per team: two OE team IDs (or an ID and a bare name) with exactly the same team name are joined when their games lie at most
 180 days apart and they never met. Joined in the data, not only in the guard, because the team's form and rating otherwise miss those games. Accuracy: matches of 2022-23, then once 2024-25, in which a
 team is touched by the joining, against the same matches in "base". Same pass rule as the stand-in rows.
+
+**B1 plan: predict the starting lineups (written 2026-12-24, before any result).** Sources that post lineups early for EM, LPLOL, AL, NL, EBL, ROL or NLC: none found (searched again today). Some
+organisers collect lineups the day before the match (EM rulebook 2024), but no public page that shows them was found.
+- *Question.* For each team in a series, who starts game 1 in each role, using only what is known 24 h before the match (and our own data one hour after a game ends).
+- *Data.* All Leaguepedia player rows 2020-25 (second divisions and leagues OE lacks included), OE's rows, and dated roster moves from 2019-07 on (the ones before 2023-10 fetched today; moves count from
+  24 h after their date, as live). Tables as in R3 "base" with the older moves added.
+- *Now ("now").* Last lineup plus the dated moves.
+- *New.* Candidates per team and role: the present guess, everyone who started in the role in the team's last 20 games, players listed as joined, and players of a sister team (same organisation name, or 3
+  or more shared players in 180 days) who played for the team before. A small boosted-tree model gives each candidate a chance to start from: recent start shares, starts in a row, days since the last start
+  here and elsewhere, a newer game for another team, moves in and out, substitute status, the team's own rate of changes, days since the last match, days since the season's first match, league tier.
+  Trained on earlier matches only, again every 6 months; chances add to 1 per role.
+- *Arms.* (a) single best guess; (b) average of the prediction over the likely lineups (each role's swaps with a chance of 3% or more, as in H16); (c) control for b: the same weights shuffled between
+  matches within year, side and role, among those with an alternative.
+- *Reported.* Share of teams with all five right (now against new; minor, major, first 4 weeks), and log loss of series predictions with B unchanged.
+- *Pass.* Tuned on 2022-23, then 2024-25 once: minor-league log loss difference with its 90% interval below 0, calibration error not worse, and for (b) also better than its control (90% interval below 0).
+  Passing only by softening is not a lineup gain and doesn't count.
+
+**B2 plan: start of season (written 2026-12-24, before any result).** Not H15 (which added openers' features and flags).
+- *First a measurement* (2022-25): log loss, calibration error and the log loss of a favourite-free guess, for the first 4 weeks of each league's split after a break of 21 days or more, by week, against the rest.
+- *Arms*, all on the rating or its use, B's members retrained with them: (a) more weight on player ratings when k of 5 starters are new to the team: w = w0 + (w1 - w0) x k/5; (b) team rating pulled to its
+  league's mean by the share of the roster that changed since the team's previous split instead of a fixed yearly amount; (c) more uncertainty: the series logit is multiplied by 1 - c x (mean share of new
+  starters of the two teams), fading over each team's first 10 games. Values from a short list each, chosen on 2022-23 minor matches of the first 4 weeks; the best single arm or the best pair goes to 2024-25 once.
+- *Pass.* As B1, on minor matches of the first 4 weeks, and all other minor matches not worse by more than 0.0005. The 4-week guard stays in 2027 either way; a pass runs as a shadow.
+
+**C plan: player kills, deaths and assists (written 2026-12-24, before any result).** Side project in `lolbot.player_props`; nothing in the match-winner bot reads it. No prices anywhere.
+- *Model, one map.* (1) Winner from our map chance. (2) Kills of winner and loser: negative-binomial counts whose means come from each team's kill rate in wins or losses, what the opponent gives up, the
+  league's recent level, the patch's level and the map chance; a shared factor makes a map bloody or quiet for both teams and stands for the length of the game (kill rates enter per map; expected length enters
+  through both teams' recent lengths). (3) Kills are shared out over the five players, deaths (the other team's kills plus executions) likewise, with shares from the player's recent share in wins or losses pulled to
+  the position's normal, times what the opponent gives up to that position; shares vary from map to map (Dirichlet). (4) Assists: chance to assist on each kill of a team-mate, per player, varying per map.
+  Recent form = averages with a half-life in games, tuned. Everything as of 24 h before the match, with the lineup assumed at that time.
+- *Series.* The series-shape model gives the map chance per series draw; players keep a small series-wide factor. 10,000+ runs, so team-mates and opponents move together. Unplayed maps are a setting:
+  "void" (needs all maps), "played" (counts what was played), "zero-out same as played" is not assumed; the user confirms the rule later.
+- *Tests.* Tuned on 2022-23, 2024-25 once, 2026 player stats once. Scores: log score of the exact count (map 1), and over/under log loss at a stand-in line (median of the last 10, at .5), for map 1 and maps 1-2.
+  Against (i) the last-10 average as a count distribution with fitted spread, (ii) the same adjusted for opponent and win chance. Calibration by position, league group, favourite/underdog. Joint check: correlation
+  of team-mates' and opponents' counts, simulated against real, and how often 2-, 3- and 5-pick entries of stand-in lines hit against the simulated chance.
+- *Pass.* Both scores better than (ii) with the 90% interval (by match day) below 0 for kills, deaths and assists, calibration slope 0.9-1.1. Beating stand-in lines doesn't show that real lines can be beaten:
+  whoever sets real lines knows the lineups, the opponent and more.
+
+### R3 result: PASSED, but it matters rarely (2026-12-24)
+
+| Minor leagues, series log loss | 2022-23 | 2024-25 (one look) |
+|---|---|---|
+| Affected (a team's match missing from OE in the last 10 days) | 0.6257 -> 0.5920, -0.034 [-0.057, -0.010], n 114 | 0.5927 -> 0.4954, -0.097 [-0.134, -0.061], n 76 |
+| Not affected | -0.0001 [-0.0005, +0.0004] | -0.0043 [-0.0073, -0.0018] |
+| Major leagues | +0.0004 [+0.0000, +0.0006] | -0.0003 [-0.0009, +0.0003] |
+
+- The 2024-25 gain looked too good, so it was checked for a leak (after the look; nothing was changed). No stand-in game has the ten champions of any OE game; the gain sits in teams with a filled game in
+  their past and is nil for teams without one; it comes from tournaments OE skipped entirely in autumn 2023 (PRMP, NLC Aurora Open) that were played by the same teams a year later. 6 of 1,050
+  stand-ins (all 2022) were duplicates with a champion recorded differently; they have the same kill/death/assist lines as OE's version. The live check now looks at those lines too.
+- "Other matches change by at most 0.0005" (point value) fails in 2024-25 only in the good direction. In 2025, when OE lacked 2 covered games, the effect on all minor matches is -0.0005 [-0.0018, +0.0006].
+- With the rows, affected matches are predicted as well as the same teams' other matches (0.592 against 0.591 in 2022-23; 0.495 against 0.571), so lifting the block is safe.
+- **Blocks recovered: few.** 331 -> 325 of 3,029 minor matches of 2026. Larger: teams listed by bare name until OE gives them an ID (13 in 2026, e.g. Bubliki, Croatian Flair, Bamboo Juice) are two teams for
+  the model. Joining them (`lolbot.team_ids`) with the rows: 331 -> 260 (10.9% -> 8.6%). 181 (6.0%) are due to competitions OE doesn't cover, rightly blocked.
+- **Deviation from the plan:** the accuracy test of the joined names is not run. In 2020-25 only a few bare names qualify, far too few matches to measure anything; it is a repair of the data (one team, one history), not a model idea.
+- State: both are written and tested but **switched off** (`data.KEEP_STAND_INS = None`; `team_ids` not used) until the user agrees. Source delays are logged since 2026-12-24 (`python -m lolbot.source_lag`).

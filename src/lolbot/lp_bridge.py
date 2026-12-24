@@ -381,7 +381,9 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
         mf.write_text(json.dumps(maps), encoding="utf-8")
     maps = {**maps, "league": league_map(maps)}
     lg = lp_games()
-    lg = lg[lg["DateTime_UTC"] >= after]
+    from lolbot.data import KEEP_STAND_INS, stand_in_cut
+    first = min(after, stand_in_cut(og["date"].max())) if KEEP_STAND_INS and until is None else after
+    lg = lg[lg["DateTime_UTC"] >= first]
     # Only competitions OE covers (their tournament token was matched to an OE league);
     # Leaguepedia also lists events OE never has (national-team cups, lower divisions, shows).
     cover = lg["OverviewPage"].map(_league_token).isin(set(maps["league"]))
@@ -391,8 +393,10 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
     lg = lg[cover]
     if until is not None:
         lg = lg[lg["DateTime_UTC"] < until]
-    in_oe = set(match_games(lg, og[og["date"] >= after - pd.Timedelta(hours=MATCH_HOURS)])["GameId"]) if exclude_oe else set()
+    in_oe = set(match_games(lg, og[og["date"] >= first - pd.Timedelta(hours=MATCH_HOURS)])["GameId"]) if exclude_oe else set()
     lg = lg[~lg["GameId"].isin(in_oe)]
+    if first < after:  # an old game is more often in OE in another form than one of the last two days
+        lg = lg[~same_match(lg, og, maps["team"]).to_numpy()]
     lp_p = pd.read_parquet(LP / "sb_players.parquet")
     lp_p = lp_p[lp_p["GameId"].isin(lg["GameId"])]
     maps = name_fallbacks(maps, lg, lp_p, og, after)

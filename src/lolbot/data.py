@@ -50,14 +50,31 @@ STATS = ["kills", "deaths", "assists", "teamkills", "teamdeaths", "firstblood",
 SERIES_RE = re.compile(r"^(?P<series>.+)_game_\d+$")
 
 
+# Stand-in rows of matches OE never publishes: None = kept until 2 days before OE's newest game (the rule so far); a date = every one since then
+# is kept (part R3: passed its test, waits for the user's OK).
+KEEP_STAND_INS: str | None = None
+
+
+def stand_in_cut(last_oe: pd.Timestamp) -> pd.Timestamp:
+    """Stand-in games are used from here on."""
+    c = last_oe - pd.Timedelta(days=2)
+    return min(c, pd.Timestamp(KEEP_STAND_INS, tz="UTC")) if KEEP_STAND_INS else c
+
+
 def in_both(bridge: pd.DataFrame, oe: pd.DataFrame) -> set[str]:
-    """Stand-in games that OE has as well: the same ten champions, starts within 3 hours. (The stand-in rows are made
-    before OE's new file is read, so without this a game is counted twice until the next update.)"""
+    """Stand-in games that OE has as well: the same ten champions, or the same ten kill/death/assist lines (the sources
+    sometimes disagree on a champion), starts within 3 hours. (The stand-in rows are made before OE's new file is read,
+    so without this a game is counted twice until the next update.)"""
     def key(d):
         d = d[(d["position"] != "team") & d["champion"].notna()]
-        g = d.assign(c=d["champion"].astype(str).str.strip().str.lower()).groupby("gameid")
-        k = pd.DataFrame({"date": pd.to_datetime(g["date"].first(), utc=True, errors="coerce"), "n": g.size(), "k": g["c"].agg(lambda s: "|".join(sorted(s)))})
-        return k[k["n"] == 10].reset_index()
+        v = {"c": d["champion"].astype(str).str.strip().str.lower()}
+        if {"kills", "deaths", "assists"} <= set(d):
+            x = d[["kills", "deaths", "assists"]].apply(pd.to_numeric, errors="coerce").fillna(-1).astype(int).astype(str)
+            v["s"] = x["kills"] + "/" + x["deaths"] + "/" + x["assists"]
+        g = d.assign(**v).groupby("gameid")
+        base = pd.DataFrame({"date": pd.to_datetime(g["date"].first(), utc=True, errors="coerce"), "n": g.size()})
+        k = pd.concat([base.assign(k=g[c].agg(lambda s: "|".join(sorted(s)))) for c in v])
+        return k[(k["n"] == 10) & ~k["k"].str.contains("-1/")].reset_index()
     m = key(bridge).merge(key(oe), on="k", suffixes=("", "_oe"))
     return set(m.loc[(m["date"] - m["date_oe"]).abs() <= pd.Timedelta(hours=3), "gameid"])
 
@@ -84,12 +101,12 @@ def load_raw(paths: list[Path] | None = None, include_bridge: bool = True) -> pd
         br = pd.read_parquet(BRIDGE)
         if len(br):
             last_oe = pd.to_datetime(pd.concat([f["date"] for f in frames]), errors="coerce", utc=True).max()
-            br = br[pd.to_datetime(br["date"], utc=True) > last_oe - pd.Timedelta(days=2)]
+            br = br[pd.to_datetime(br["date"], utc=True) > stand_in_cut(last_oe)]
             br = br[~br["gameid"].isin(set(pd.concat([f["gameid"].astype(str) for f in frames])))]
             if len(br):
                 t0 = pd.to_datetime(br["date"], utc=True).min() - pd.Timedelta(days=1)
                 near = [f[pd.to_datetime(f["date"], errors="coerce", utc=True) >= t0] for f in frames[-2:]]  # the newest two years
-                br = br[~br["gameid"].isin(in_both(br, pd.concat([f[["gameid", "date", "position", "champion"]] for f in near])))]
+                br = br[~br["gameid"].isin(in_both(br, pd.concat([f[["gameid", "date", "position", "champion", "kills", "deaths", "assists"]] for f in near])))]
             frames.append(br[[c for c in br.columns if c in META + STATS + ["source_file"]]])
             print(f"  + Leaguepedia bridge: {br['gameid'].nunique():,} games after the last OE game")
     df = pd.concat(frames, ignore_index=True)

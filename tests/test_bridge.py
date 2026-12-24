@@ -40,6 +40,23 @@ class Overlap(unittest.TestCase):
         lg = pd.DataFrame({"OverviewPage": ["a", "a", "b"], "DateTime_UTC": pd.to_datetime(["2027-01-10", "2027-01-11", "2027-01-12"], utc=True), "Patch": ["27.1", "", None]})
         self.assertEqual(B.patches(lg).tolist(), [27.01, 27.01, 27.01])
 
+    def test_a_game_with_the_same_player_lines_counts_once(self):
+        from lolbot import data
+        r = lambda gid, champs, h: pd.DataFrame(dict(gameid=gid, date=f"2027-01-10 {h}:00:00", position="mid", champion=champs, kills=range(10), deaths=3, assists=range(5, 15)))
+        a, b = r("lp:x", list("abcdefghij"), 10), r("oe1", list("abcdefghiz"), 11)
+        self.assertEqual(data.in_both(a, b), {"lp:x"})
+        self.assertEqual(data.in_both(a, b.assign(kills=1)), set())
+        self.assertEqual(data.in_both(a.drop(columns="kills"), b), set())
+
+    def test_old_stand_ins_are_kept_only_when_switched_on(self):
+        from unittest import mock
+
+        from lolbot import data
+        last = pd.Timestamp("2027-02-10", tz="UTC")
+        self.assertEqual(data.stand_in_cut(last), pd.Timestamp("2027-02-08", tz="UTC"))
+        with mock.patch.object(data, "KEEP_STAND_INS", "2026-12-01"):
+            self.assertEqual(data.stand_in_cut(last), pd.Timestamp("2026-12-01", tz="UTC"))
+
     def test_a_game_oe_has_with_other_champions_is_not_filled_in(self):
         lg = pd.DataFrame([dict(Team1="X", Team2="Y", DateTime_UTC=pd.Timestamp("2027-01-10T10:00", tz="UTC"), N_GameInMatch=n) for n in ("1", "2")])
         og = pd.DataFrame([dict(blue_key="y", red_key="x", date=pd.Timestamp("2027-01-10T14:00", tz="UTC"), game=1)])
