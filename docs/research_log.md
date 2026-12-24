@@ -2172,6 +2172,12 @@ The new weights were fitted exactly as the old ones: the same script gives 0.709
 - **B3, extra leagues in the ratings.** Only when the Leaguepedia player rows are complete, 2022-23 only: B's ratings with and without games of competitions OE doesn't cover; the same training games, features and settings. Names are checked first: at least 95% of the players in games
   that both sources have must map to the same OE player, otherwise the test isn't run. Useful if minor-league log loss improves with the 90% interval below 0; series with a newcomer are reported apart.
 
+**Overnight job: results (2026-12-24, 05:10; 2022-23 only, no new looks at 2026). Nothing runs as a shadow.**
+- **B1:** all 72 months of player rows stored, none failed.
+- **B2: no clear winner.** 13,164 trials (86 in full). Pair chosen on half the weeks, scored on the other half: -0.00081 [-0.00168, +0.00001], n 11,505; needed -0.001 with the interval below 0. The best pair on all weeks shows -0.00133, but it was chosen on the same matches.
+  One setting at a time, the four edge settings gain at most 0.0002 (LightGBM, k_league 90) and 0.0004 (logistic, k_league 90): B's values were near the edge of the range but not cut off by it.
+- **B3: not useful.** Names: 99.7% of players and 99.9% of teams match. 13,078 extra games. Minor -0.00044 [-0.00177, +0.00085] (n 11,505); with a newcomer -0.00106 [-0.00244, +0.00030] (n 6,513); without +0.00037 [-0.00169, +0.00238]. The direction fits the idea, but it isn't shown.
+
 ## Part O (2026-12-23): M2, futures. Rules written before any price is looked at
 
 - **Question:** are tournament and split winner markets mispriced in a way that can be used? At most 5 looks at 2026, results to the shadow book at most.

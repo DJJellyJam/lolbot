@@ -1,6 +1,6 @@
 # lolbot: status report for review
 
-**Date:** 2026-12-23 (sixteenth update, 21:43: overnight progress; first version 2026-12-20)
+**Date:** 2026-12-24 (seventeenth update, 05:10: overnight job finished, nothing adopted; first version 2026-12-20)
 **Looks at 2026 market results so far:** about 513 (kept current in every update; see section 8).
 **Purpose:** research a model that estimates win probabilities for professional League of Legends matches and compares them with prediction-market prices (Kalshi, Polymarket and Polymarket US), to find betting edges.
 **Status:** research and paper-trading tooling only. No orders have ever been placed. The user plans to trade the 2027 season with real money on Kalshi and Polymarket US; that needs a change to the ground rules and an order layer that doesn't exist yet (section 9).
@@ -37,16 +37,16 @@
 - **B predicts better; it isn't shown to bet better.** The results are nearly the same, and the bets only one model makes are too few to tell them apart.
 - The current model's row uses the corrected code. The published figures were 137 bets, +23.3% and 197 bets, +41.7%.
 
-**3. Overnight job** (21:43 local, all three programs running, no errors)
+**3. Overnight job: finished 05:10 on December 24, no failures. Neither idea passed; no new shadow model**
 
-| Part | Progress |
+| Part | Result |
 |---|---|
-| B1. Leaguepedia player rows | 35 of 72 months. The last eight took about 9 minutes each, so expected to finish around 03:30. It may run until December 26, 12:00 |
-| B2. Wider setting ranges, 2022–23 only | 851 trials done; runs until 06:30. No verdict before the final report |
-| B3. Second divisions in the ratings | Waiting; starts by itself when B1 and B2 are done. Tested on two months: 97.5% of players match by name (needed: 95%) |
+| B1. Leaguepedia player rows | Complete: all 72 months (2020–25), finished 02:11 |
+| B2. Wider setting ranges, 2022–23 only | **No clear winner.** 13,164 trials. Chosen on one half of the weeks and scored on the other: −0.0008 [−0.0017, +0.00001]; needed at least −0.0010 with the interval below 0. B's settings that sat at the edge of their range are close to the best: changing any one alone gains at most 0.0004 |
+| B3. Second divisions in the ratings | **Not shown useful.** 13,078 extra games, 99.7% of players match by name. Minor leagues −0.0004 [−0.0018, +0.0009]. Matches with a newcomer −0.0011 [−0.0024, +0.0003]: the expected direction, but not shown |
 
-- **Keep the charger in and the lid open tonight.** The laptop was unplugged at 19:06 and slept from 19:20 to 19:35. The 19:30 update started five minutes late and finished normally.
-- Nothing from this job can replace the model before the freeze. A clear winner can only run as a shadow.
+- The laptop was unplugged at 19:06 and slept from 19:20 to 19:35. The 19:30 update started five minutes late and finished normally.
+- Only 2022–23 was used, so the count of looks at 2026 is unchanged.
 
 **4. M2, futures: closed, nothing usable**
 - **Buying every team** in a winner market never cost less than $1. The cheapest was $1.05 (Kalshi, Demacia Cup Global Invitational).
@@ -95,7 +95,7 @@ The primary betting rule is unchanged and everything is paper only.
 | Update watcher, every 10 minutes | Running, last at 21:33. 117 of about 118 runs in the 24 hours to 19:49, no failures |
 | Daily update, 07:30 and 19:30 | The 19:30 run succeeded (finished 19:49, nothing stale); next 07:30 on December 24 |
 | Paper picks | Start 2027-01-02. No primary picks expected before February |
-| Overnight job | Running, see section 3 at the top |
+| Overnight job | Finished 05:10 on December 24, see section 3 at the top |
 
 **1. H42, the early-listing test (strategy 5c), amended before any 2027 data**
 
@@ -713,5 +713,5 @@ These figures pay the YES price. The live rule books the cheaper route, which sa
 - **Scheduled tasks:** `lolbot-daily-update` (07:30 and 19:30, from 2026-12-22), `lolbot-price-logger` (every 10 minutes since 2026-12-22), `lolbot-update-watch` (every 10 minutes since 2026-12-23) and `lolbot-paper-picks` (every 10 minutes from 2027-01-02). All need Windows signed in.
 - **Sign-ins:** Google Drive (tested: download through a copy, copy deleted, nothing left in Drive) and Leaguepedia, both set up by the user.
 - **Downloads:** all complete, including Polymarket US history, the 2026 Leaguepedia scoreboards and Kalshi 1-minute KXLOLGAME and minor-league KXLOLTOTALMAPS (July–October) candles.
-- **Running:** the scheduled tasks and the overnight job (three programs, low priority). The model search finished on 2026-12-23 at 15:34. The scheduled update of 2026-12-22 19:30 was killed by a shutdown; the new watcher ran it again on 2026-12-23 05:34 UTC, all steps passed. The scheduled 07:30 update on 2026-12-23 also succeeded.
-- **Next:** results of the overnight job, then the late schedules and the wake test before the January 15 freeze.
+- **Running:** only the scheduled tasks. The model search finished on 2026-12-23 at 15:34. The scheduled update of 2026-12-22 19:30 was killed by a shutdown; the new watcher ran it again on 2026-12-23 05:34 UTC, all steps passed. The scheduled 07:30 update on 2026-12-23 also succeeded.
+- **Next:** the late schedules and the wake test before the January 15 freeze.
