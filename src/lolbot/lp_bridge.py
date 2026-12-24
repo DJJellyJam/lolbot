@@ -158,11 +158,35 @@ def match_games(lg: pd.DataFrame, og: pd.DataFrame) -> pd.DataFrame:
     return m[["GameId", "gameid"]]
 
 
+def same_match(lg: pd.DataFrame, og: pd.DataFrame, team: dict, hours: float = 12) -> pd.Series:
+    """True for Leaguepedia games of which OE seems to have another version: a game with the same number between the same two teams within
+    12 hours, although the champions or the start time don't agree."""
+    pair = lambda a, b: [frozenset(x) for x in zip(a, b)]
+    a = pd.DataFrame({"i": lg.index, "t": lg["DateTime_UTC"], "k": pair(lg["Team1"].map(team), lg["Team2"].map(team)), "n": pd.to_numeric(lg["N_GameInMatch"], errors="coerce")})
+    b = pd.DataFrame({"d": og["date"], "k": pair(og["blue_key"], og["red_key"]), "n": pd.to_numeric(og["game"], errors="coerce")})
+    m = a[[len(x) == 2 and all(isinstance(y, str) for y in x) for x in a["k"]]].merge(b, on=["k", "n"])
+    return lg.index.to_series().isin(m.loc[(m["t"] - m["d"]).abs() <= pd.Timedelta(hours=hours), "i"])
+
+
 def _league_token(overview: str) -> str:
     """'LCK/2026 Season/Rounds 1-2' -> 'lck'; '2026 Season World Championship/...' -> 'season world championship'."""
     s = str(overview).split("/")[0]
     s = re.sub(r"\b(19|20)\d\d\b", "", s)
     return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def patch_number(s) -> float:
+    """Leaguepedia patch label -> year.patch with two digits, as OE writes it: '14.1' and '26.01' are patch 1 of their year, '14.10' is patch 10,
+    '25.S1.3' is patch 3 (labels used in 2024, 2026 and early 2025). nan for a blank."""
+    m = re.fullmatch(r"\s*(\d+)\.(?:S\d+\.)?(\d{1,2})\s*", str(s), re.I)
+    return round(int(m[1]) + int(m[2]) / 100, 2) if m else float("nan")
+
+
+def patches(lg: pd.DataFrame) -> pd.Series:
+    """Patch number of every game; a blank takes the last one seen before it in the same competition, else anywhere."""
+    d = lg[["OverviewPage", "DateTime_UTC"]].assign(p=lg["Patch"].map(patch_number)).sort_values("DateTime_UTC", kind="stable")
+    d["p"] = d["p"].fillna(d.groupby("OverviewPage")["p"].ffill()).ffill().bfill()
+    return d["p"].reindex(lg.index)
 
 
 def build_maps(before: str) -> dict:
@@ -174,7 +198,7 @@ def build_maps(before: str) -> dict:
           f"out of {len(lg):,} Leaguepedia / {len(og):,} OE")
     x = mt.merge(lg, on="GameId").merge(og[["gameid", "league", "blue_key", "red_key", "blue_name", "red_name", "patch"]], on="gameid")
     # Leaguepedia numbers patches by year (26.24), OE by season (16.24): the usual gap over the newest shared games.
-    gap = (pd.to_numeric(x["Patch"], errors="coerce") - x["patch"]).round(2)[x["DateTime_UTC"].rank(ascending=False) <= 200].dropna()
+    gap = (x["Patch"].map(patch_number) - x["patch"]).round(2)[x["DateTime_UTC"].rank(ascending=False) <= 200].dropna()
     # Team1 is blue in Leaguepedia scoreboards; check against the champions in OE.
     team = pd.concat([x[["Team1", "blue_key"]].set_axis(["lp", "oe"], axis=1),
                       x[["Team2", "red_key"]].set_axis(["lp", "oe"], axis=1)])
@@ -230,7 +254,7 @@ def to_oe_rows(lg: pd.DataFrame, lp_p: pd.DataFrame, maps: dict, og: pd.DataFram
     for c in ("Kills", "Deaths", "Assists", "Gold", "CS", "DamageToChampions", "VisionScore"):
         pl[c] = pd.to_numeric(pl[c], errors="coerce")
     rows = []
-    for g in lg.itertuples(index=False):
+    for g in lg.assign(pno=patches(lg)).itertuples(index=False):
         ps = pl[pl["GameId"] == g.GameId]
         if len(ps) != 10 or ps["position"].isna().any() or ps.duplicated(["side", "position"]).any():
             continue
@@ -245,7 +269,7 @@ def to_oe_rows(lg: pd.DataFrame, lp_p: pd.DataFrame, maps: dict, og: pd.DataFram
                 "year": g.DateTime_UTC.year, "split": np.nan,
                 "playoffs": int(is_playoff_stage(g.Tournament, g.MatchId)), "date": g.DateTime_UTC,
                 "game": int(g.N_GameInMatch) if pd.notna(g.N_GameInMatch) else 1,
-                "patch": round(pd.to_numeric(g.Patch, errors="coerce") - maps.get("patch_gap", PATCH_GAP), 2), "gamelength": mins * 60}
+                "patch": round(g.pno - maps.get("patch_gap", PATCH_GAP), 2), "gamelength": mins * 60}
         team_tot = {}
         for side, n, opp in (("Blue", "1", "2"), ("Red", "2", "1")):
             sp = ps[ps["side"] == side]

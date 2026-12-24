@@ -155,4 +155,9 @@ if __name__ == "__main__":
                 print(first_market.run(), flush=True)
             except Exception as e:  # a check must never stop the watcher
                 print(f"first market check: ERROR {e!r}", flush=True)
+            try:
+                from lolbot import source_lag
+                print(source_lag.run(), flush=True)
+            except Exception as e:
+                print(f"source delays: ERROR {e!r}", flush=True)
         sys.exit(code)

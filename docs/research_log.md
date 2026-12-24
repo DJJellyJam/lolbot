@@ -2295,3 +2295,11 @@ minor-league log loss better with the 90% interval (whole match days resampled) 
 - **Blocks recovered:** 2026 schedule and game data only, no prices and no results of predictions: share of minor-league matches the guard blocks when OE is complete, with the old and the new rule.
 - **From January:** for each finished match, the time each source first has it, logged by the 10-minute watcher and the daily update.
 
+
+**R3, found before the accuracy test (2026-12-24).** 2026 schedule and game lists only. The guard calls 314 covered matches missing although OE is complete: 60 are in OE under a second ID of the
+same team, 56 are in full on Leaguepedia, 198 have no full scoreboard anywhere (mostly qualifiers). Minor-league matches blocked: 331 of 3,029 (10.9%) now; 325 (10.7%) with the stand-in rows kept;
+260 (8.6%) if teams with two IDs are also recognised; 181 (6.0%) come from competitions OE doesn't cover and stay. So the stand-in rows alone recover little, the double IDs more.
+
+**Added to the plan, before running:** arm "ids" = stand-in rows plus one ID per team: two OE team IDs (or an ID and a bare name) with exactly the same team name are joined when their games lie at most
+180 days apart and they never met. Joined in the data, not only in the guard, because the team's form and rating otherwise miss those games. Accuracy: matches of 2022-23, then once 2024-25, in which a
+team is touched by the joining, against the same matches in "base". Same pass rule as the stand-in rows.

@@ -35,6 +35,16 @@ class Overlap(unittest.TestCase):
                            "champ_key": [B._champ_key(CH), B._champ_key("KLMNOPQRST")]})
         self.assertEqual(B.match_games(lg, og)["GameId"].tolist(), ["1"])  # OE has it: no stand-in; the other one stays
 
+    def test_every_patch_label_is_read(self):
+        self.assertEqual([B.patch_number(x) for x in ("26.01", "14.1", "14.10", "25.S1.3", "27.S1.1")], [26.01, 14.01, 14.10, 25.03, 27.01])
+        lg = pd.DataFrame({"OverviewPage": ["a", "a", "b"], "DateTime_UTC": pd.to_datetime(["2027-01-10", "2027-01-11", "2027-01-12"], utc=True), "Patch": ["27.1", "", None]})
+        self.assertEqual(B.patches(lg).tolist(), [27.01, 27.01, 27.01])
+
+    def test_a_game_oe_has_with_other_champions_is_not_filled_in(self):
+        lg = pd.DataFrame([dict(Team1="X", Team2="Y", DateTime_UTC=pd.Timestamp("2027-01-10T10:00", tz="UTC"), N_GameInMatch=n) for n in ("1", "2")])
+        og = pd.DataFrame([dict(blue_key="y", red_key="x", date=pd.Timestamp("2027-01-10T14:00", tz="UTC"), game=1)])
+        self.assertEqual(B.same_match(lg, og, {"X": "x", "Y": "y"}).tolist(), [True, False])
+
     def test_patch_is_in_oe_numbers(self):
         g = pd.DataFrame([dict(GameId="g", MatchId="m", Tournament="LCK/2027 Season/Cup", OverviewPage="LCK/2027 Season/Cup", Team1="A", Team2="B", Winner="1", Patch="27.01", N_GameInMatch="1",
                                Gamelength_Number="30", DateTime_UTC=pd.Timestamp("2027-01-14", tz="UTC"),

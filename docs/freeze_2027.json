@@ -1,5 +1,5 @@
 {
- "recorded": "2026-12-24T15:46:32Z",
+ "recorded": "2026-12-24T15:56:30Z",
  "state": {
   "python": "3.14.11",
   "packages": {
@@ -21,7 +21,7 @@
    "src/lolbot/evaluate.py": "e72ab7cee53d2500f9ba024e74f8c2664aade8453f4fa23eb2a7d9a40037deb3",
    "src/lolbot/series_shape.py": "0329692f1afcf8377b372d5e865615b116dbbb6399aa750e4f506109b6a409d2",
    "src/lolbot/data.py": "5e1c3f381801bda44b666256e7855be9927917767ae3339f1e99dd8435386db0",
-   "src/lolbot/lp_bridge.py": "8daa9f5c27c31370f4013f22dfc912484d74006d290048cefcef5819f860dca3",
+   "src/lolbot/lp_bridge.py": "3afbff3345aee413ee63ff0b4427766022ebf64da2a49ac10283a7332e86937a",
    "src/lolbot/identity.py": "6be3f0872ada0874d345ccf760515acabfcaee49c153c7f1cd7798cc70b45368",
    "src/lolbot/matching.py": "c46e089b6eccaf08a7f0f1661780606e3f013d7af1f9ce903cbec72412be3273",
    "src/lolbot/freshguard.py": "34063055525b57d5f583f18a9a519965c091630cfc57dc2d9acf6032d50a1a7e",
@@ -127,6 +127,13 @@
     "src/lolbot/price_logger.py (code) changed",
     "src/lolbot/season_report.py (code) changed",
     "docs/strategy_2027.md (strategy) changed"
+   ]
+  },
+  {
+   "at": "2026-12-24T15:56:30Z",
+   "why": "Leaguepedia patch labels of every year read correctly; source delays logged by the watcher (part R3)",
+   "changed": [
+    "src/lolbot/lp_bridge.py (code) changed"
    ]
   }
  ]
