@@ -50,6 +50,18 @@ STATS = ["kills", "deaths", "assists", "teamkills", "teamdeaths", "firstblood",
 SERIES_RE = re.compile(r"^(?P<series>.+)_game_\d+$")
 
 
+def in_both(bridge: pd.DataFrame, oe: pd.DataFrame) -> set[str]:
+    """Stand-in games that OE has as well: the same ten champions, starts within 3 hours. (The stand-in rows are made
+    before OE's new file is read, so without this a game is counted twice until the next update.)"""
+    def key(d):
+        d = d[(d["position"] != "team") & d["champion"].notna()]
+        g = d.assign(c=d["champion"].astype(str).str.strip().str.lower()).groupby("gameid")
+        k = pd.DataFrame({"date": pd.to_datetime(g["date"].first(), utc=True, errors="coerce"), "n": g.size(), "k": g["c"].agg(lambda s: "|".join(sorted(s)))})
+        return k[k["n"] == 10].reset_index()
+    m = key(bridge).merge(key(oe), on="k", suffixes=("", "_oe"))
+    return set(m.loc[(m["date"] - m["date_oe"]).abs() <= pd.Timedelta(hours=3), "gameid"])
+
+
 def raw_files() -> list[Path]:
     return sorted(RAW_DIR.glob("*_LoL_esports_match_data_from_OraclesElixir.csv"))
 
@@ -74,6 +86,10 @@ def load_raw(paths: list[Path] | None = None, include_bridge: bool = True) -> pd
             last_oe = pd.to_datetime(pd.concat([f["date"] for f in frames]), errors="coerce", utc=True).max()
             br = br[pd.to_datetime(br["date"], utc=True) > last_oe - pd.Timedelta(days=2)]
             br = br[~br["gameid"].isin(set(pd.concat([f["gameid"].astype(str) for f in frames])))]
+            if len(br):
+                t0 = pd.to_datetime(br["date"], utc=True).min() - pd.Timedelta(days=1)
+                near = [f[pd.to_datetime(f["date"], errors="coerce", utc=True) >= t0] for f in frames[-2:]]  # the newest two years
+                br = br[~br["gameid"].isin(in_both(br, pd.concat([f[["gameid", "date", "position", "champion"]] for f in near])))]
             frames.append(br[[c for c in br.columns if c in META + STATS + ["source_file"]]])
             print(f"  + Leaguepedia bridge: {br['gameid'].nunique():,} games after the last OE game")
     df = pd.concat(frames, ignore_index=True)

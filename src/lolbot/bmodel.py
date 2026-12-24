@@ -175,8 +175,8 @@ def _xy(d: pd.DataFrame, member: str) -> tuple[pd.DataFrame, np.ndarray]:
     return X, np.array([c.startswith("diff_") for c in FEATURES])
 
 
-def member_probs(member: str, train: pd.DataFrame, up: pd.DataFrame, threads: int = 0) -> np.ndarray:
-    """P(blue side wins a game), side-neutral, for the rows of `up`."""
+def member_probs(member: str, train: pd.DataFrame, up: pd.DataFrame, threads: int = 0, kept: dict | None = None) -> np.ndarray:
+    """P(blue side wins a game), side-neutral, for the rows of `up`. kept: filled with the trained model (lolbot.input_check)."""
     from lolbot.evaluate import MAJOR_LEAGUES
     c = MEMBERS[member]
     d = train[(train["date"] >= pd.Timestamp(TRAIN_START, tz="UTC")) & train["blue_win"].notna()]
@@ -194,13 +194,34 @@ def member_probs(member: str, train: pd.DataFrame, up: pd.DataFrame, threads: in
                    bagging_freq=1, lambda_l2=c["l2"], verbose=-1, seed=c["seed"], num_threads=threads)
         b = lgb.train(prm, lgb.Dataset(X, y, weight=w), num_boost_round=c["trees"])
         p, q = b.predict(Xt), b.predict(Xs)
+        if kept is not None:
+            kept[member] = {"text": b.model_to_string()}
     else:
         from sklearn.linear_model import LogisticRegression
         sd, mu = np.nanstd(X, 0) + 1e-9, np.where(diff, 0, np.nanmean(X, 0))
         z = lambda A: np.clip(np.nan_to_num((A - mu) / sd), -6, 6)
         b = LogisticRegression(C=c["C"], max_iter=300).fit(z(X), y, sample_weight=w)
         p, q = b.predict_proba(z(Xt))[:, 1], b.predict_proba(z(Xs))[:, 1]
+        if kept is not None:
+            kept[member] = {"coef": b.coef_[0].tolist(), "intercept": float(b.intercept_[0]), "mu": mu.tolist(), "sd": sd.tolist()}
     return .5 * (p + 1 - q)
+
+
+def from_kept(kept: dict, x: pd.DataFrame, best_of: int) -> np.ndarray:
+    """Series probability from stored inputs (input_check.inputs) and a stored model: the same numbers as `predict`."""
+    diff, z = np.array([c.startswith("diff_") for c in FEATURES]), []
+    for m in MEMBERS:
+        k, X = kept[m], x.assign(diff_rating=x[f"rating_{m}"])[FEATURES].to_numpy(float)
+        Xs = X.copy()
+        Xs[:, diff] *= -1
+        if "text" in k:
+            f = lgb.Booster(model_str=k["text"]).predict
+        else:
+            f = lambda A, k=k: 1 / (1 + np.exp(-(np.clip(np.nan_to_num((A - np.array(k["mu"])) / np.array(k["sd"])), -6, 6) @ np.array(k["coef"]) + k["intercept"])))
+        z.append(_logit(.5 * (f(X) + 1 - f(Xs))))
+    g = 1 / (1 + np.exp(-np.mean(z, 0)))
+    raw = series_prob(g, np.full(len(g), best_of))
+    return 1 / (1 + np.exp(-kept["slopes"].get(str(best_of), 1.0) * _logit(raw)))
 
 
 def _logit(p):
@@ -208,13 +229,15 @@ def _logit(p):
     return np.log(p / (1 - p))
 
 
-def predict(up: pd.DataFrame, train: pd.DataFrame, slopes: dict | None = None, threads: int = 0) -> pd.DataFrame:
+def predict(up: pd.DataFrame, train: pd.DataFrame, slopes: dict | None = None, threads: int = 0, kept: dict | None = None) -> pd.DataFrame:
     """up: live.features_for(..., spec=SPEC). -> p_game_a and p_series_a (calibrated) per match."""
-    z = np.mean([_logit(member_probs(m, train, up, threads)) for m in MEMBERS], 0)
+    z = np.mean([_logit(member_probs(m, train, up, threads, kept)) for m in MEMBERS], 0)
     out = up[["series_id", "team_a", "team_b", "start", "best_of", "league", "lineup_a", "lineup_b"]].copy()
     out["p_game_a"] = 1 / (1 + np.exp(-z))
     raw = series_prob(out["p_game_a"].to_numpy(), out["best_of"].to_numpy())
     s = out["best_of"].map(slopes or SLOPES).fillna(1.0).to_numpy(float)
+    if kept is not None:
+        kept["slopes"] = {str(k): v for k, v in (slopes or SLOPES).items()}
     out["p_series_a"] = np.where(np.isnan(raw), np.nan, 1 / (1 + np.exp(-s * _logit(raw))))
     return out
 

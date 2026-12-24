@@ -2223,3 +2223,50 @@ The new weights were fitted exactly as the old ones: the same script gives 0.709
 - **H46: too few** international series between regions (43, minimum 60), not run. It can be tested again after the 2027 internationals, with 2026 volumes as popularity.
 - Looks at 2026: 1. Total about **513**.
 - Seen on the way, not a hypothesis: the weight on logit(price) is 0.80 [0.67, 0.95] in this sample of well-known teams, so favourites were priced somewhat too high in 2026. The blend already shrinks the price.
+
+## Part Q (2026-12-24): research stop, new-year rehearsal, input alarm, audit
+
+User's instructions of 2026-12-24. **Research stop:** no new betting tests on 2026 prices or results; bug checks only. New ideas: `docs/ideas_after_season_start.md`.
+Looks at 2026 stay at about **513**. The overnight results are accepted: no extra shadow model for 2027. The wake test passed on 2026-12-24 on mains power.
+Polymarket US support confirmed on 2026-12-23 that our use of the API is fine (the user has the reply).
+
+**Rehearsal** (`scripts/rehearsal_2027.py`, `rehearsal_picks.py`): the real update steps and the real picks code in a copy of the project, at six moments from December 31 to
+January 10. Matches and results are made up; teams and rosters are the real 2027 ones. The OE file is missing, then empty, then holds only LPL, then catches up, then falls four days behind.
+
+Faults found and fixed (both models, all silent):
+- Stand-in games that OE had published stayed in the data and counted twice (10 of 10 in the real tables of December 24: 3 CT, 7 HLL). The bridge compared with tables that already held its own copies.
+- For the same reason stand-in games not yet in OE matched themselves and would have dropped out at every second update.
+- Stand-in patch numbers were Leaguepedia's (26.24), not OE's (16.24). The gap is 10.0 in all 9,995 shared games; it is now learned from the newest 200.
+- The season-opener guard took the year of today, not of the match: on December 31 it let January matches through.
+- Short updates didn't rebuild the ratings that the patch input of the next match needs.
+
+Result on the final code (341 matches predicted of 348 ahead):
+
+| Moment | OE's 2027 file | Matches predicted | Skipped by the alarm | Lowest and highest probability |
+|---|---|---|---|---|
+| Dec 31 | none yet | 16 of 18 | 2 | 0.096, 0.890 |
+| Jan 3 | none, stand-in games only | 63 of 66 | 5 | 0.078, 0.909 |
+| Jan 4 | header only | 66 of 66 | 3 | 0.073, 0.870 |
+| Jan 6 | LPL only | 66 of 66 | 0 | 0.138, 0.914 |
+| Jan 8 | caught up | 64 of 66 | 0 | 0.131, 0.873 |
+| Jan 10 | four days behind | 66 of 66 | 0 | 0.133, 0.929 |
+
+- No probability outside 4-96%, none missing. The alarms are teams whose whole roster has left and whose new players aren't listed.
+- Not predicted: a new team before its first game in the data; Oh My God (no game in 180 days, the limit for recognising a name); OpTic for one update on January 8, while its games were split between the
+  provisional ID and OE's new one. All fail safe and end by themselves.
+- Yearly reset: rating gaps shrink to 61% and 55% (the two parts of B) and 71% (reference) of their December size. Blend weights are those of `strategy.json`. The opener guard blocked every pick.
+- An OE file holding only one newer league cuts off the other leagues' stand-in games (108 of 321 missing). The freshness guard blocked all 61 teams concerned. Left as it is.
+- The first full run failed one check at two moments (the Oh My God and OpTic skips). The check was too strict, not the code; it now names these two cases, and those two moments were run again (picks only).
+- Limits: made-up results, no market behaviour. First objectives, gold differences and wards of the made-up OE games are copied from real rows.
+- Unchanged model: 127 of 127 series of May 2026 match the search code (largest difference 0.0000001). Both dry runs and all unit tests pass.
+
+**Input alarm** (`lolbot.input_check`; guard 8). Baseline: first games of 30,827 series, 2022 to 2026-12-21. False alarms measured on inputs only (`scripts/alarm_rates.py`):
+baseline 2022–25, 4,528 matches of 2026: a normally present input missing 0.57%, out of range 0.27%, either 0.84%. Career game counts may exceed the backtest by 30%, because their records are broken every year.
+- **The gate 4 faults:** a missing patch result is caught (never missing in the backtest); an unplayed match counted as played is caught by the rest-days check. Lineup overlap 0 for an unknown
+  lineup is a normal value and is caught only through the player inputs missing with it.
+- **Rolling check** over the last 200 predictions. The first version (a binomial test) would have warned in 18 of 22 blocks of 2026, a 10% limit in 8; the limit is now 15% outside the backtest's middle 98%: 1 of 22 (January 1).
+  Planted faults found: stuck at 0 and half missing in every input; three times too large in 41 of 47 (B) and 39 of 46 (reference).
+
+**Audit** (`scripts/audit_strategy.py` -> `docs/freeze_audit_2027.md`): 53 rules and numbers. Mismatches fixed: the Polymarket US API fee wasn't logged although section 1 said so; two old look counts.
+**Fingerprint** (`lolbot.freeze`, `docs/freeze_2027.json`): package versions and hashes of code, model settings, calibration, weights, strategy. The daily update warns after January 15.
+Each daily update also recomputes the ten newest logged predictions, which catches a changed package that a hash wouldn't explain.

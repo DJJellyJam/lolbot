@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
-from lolbot import bmodel
+from lolbot import bmodel, input_check
 from lolbot.evaluate import series_prob
 from lolbot.features import team_form
 from lolbot.gbm import PARAMS, TRAIN_START, _params, _predict, feature_frame
@@ -360,6 +360,19 @@ def predict(feats: pd.DataFrame, model: lgb.Booster, platt: dict, shape: dict) -
     return out
 
 
+def from_kept(kept: dict, x: pd.DataFrame, best_of: int) -> np.ndarray:
+    """Series probability of the reference model from stored inputs and a stored model (lolbot.input_check)."""
+    b = lgb.Booster(model_str=kept["text"])
+    X = x[b.feature_name()]
+    _, p = _predict(b, X, [c for c in X.columns if c.startswith("diff_")], b.num_trees())
+    raw = series_prob(p, np.full(len(p), best_of))
+    if str(best_of) not in kept["platt"]:
+        return raw
+    c, i = kept["platt"][str(best_of)]
+    q = np.clip(raw, 1e-4, 1 - 1e-4)
+    return 1 / (1 + np.exp(-(c * np.log(q / (1 - q)) + i)))
+
+
 # ----------------------------------------------------------------------------- replay test
 
 def replay(date: str, days: int = 3) -> None:
@@ -662,6 +675,13 @@ def simulated_markets(now: pd.Timestamp) -> pd.DataFrame:
 MAX_SPREAD = 0.15
 
 
+def opener_flags(games: pd.DataFrame, leagues, starts, now: pd.Timestamp) -> list[bool]:
+    """True while a league's season is less than 4 weeks old. The season is the year of the match, not of today (until 2026-12-24
+    a January match looked at on December 31 counted as last season's and wasn't blocked)."""
+    first = games.groupby([games["league"], games["date"].dt.year])["date"].min().to_dict()
+    return [(lg, s.year) not in first or now - first[(lg, s.year)] < pd.Timedelta(days=28) for lg, s in zip(leagues, starts)]
+
+
 def usable(bid: float, ask: float) -> bool:
     """Both sides quoted, spread 15c or less (the usable-quote rule of the backtest)."""
     return bool(pd.notna(bid) and pd.notna(ask) and bid > 0 and 0 < ask < 1 and ask - bid <= MAX_SPREAD)
@@ -756,19 +776,35 @@ def add_depth(d: dict) -> dict:
         return {**d, "book_error": str(e)[:200]}
 
 
-def model_probs(model: str, mk: pd.DataFrame, mu: pd.DataFrame, now: pd.Timestamp, games, tg, pg) -> list[float]:
-    """Series win probability of each market row's team, from one of the two models."""
+def model_probs(model: str, mk: pd.DataFrame, mu: pd.DataFrame, now: pd.Timestamp, games, tg, pg) -> tuple[list[float], list[dict], dict]:
+    """Series win probability of each market row's team, from one of the two models; the inputs behind each match with
+    what is off about them (input alarm); and the trained model."""
+    kept: dict = {}
     feats = features_for(mu, now, games, tg, pg, model=model)
     if model == "bavg":
         tr = bmodel.training_features()
-        pr = bmodel.predict(feats, tr[tr["date"] < now])
+        pr = bmodel.predict(feats, tr[tr["date"] < now], kept=kept)
     else:  # trains on games before `now` only; calibration is fitted on 2024-25
-        pr = predict(feats, final_model(now, pd.read_parquet(PROC / "game_features.parquet")), *calibrators())
+        b, (platt, shape) = final_model(now, pd.read_parquet(PROC / "game_features.parquet")), calibrators()
+        pr = predict(feats, b, platt, shape)
+        kept = {"text": b.model_to_string(), "platt": {str(k): [float(v.coef_[0][0]), float(v.intercept_[0])] for k, v in platt.items()}}
     pa = {(a, b): p for a, b, p in zip(pr["team_a"], pr["team_b"], pr["p_series_a"])}
-    return [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])]
+    X = input_check.inputs(feats, model)
+    # A Bo2 has no two-way probability (guard 7 skips it anyway): not an alarm.
+    chk = [.5 if bo == 2 else p for p, bo in zip(pr["p_series_a"], pr["best_of"])]
+    why = input_check.check(X, feats, chk, games, now, input_check.load()[model])
+    num = lambda v: None if v is None or not np.isfinite(v) else float(v)
+    nm = tg.sort_values("date").drop_duplicates("team_key", keep="last").set_index("team_key")["teamname"].to_dict()
+    info = [{"ts": now.isoformat(timespec="seconds"), "model": model, "match": f"{nm.get(a, a)} vs {nm.get(b, b)} {s:%Y-%m-%d %H:%M}", "team_a": a, "team_b": b, "start": s.isoformat(), "best_of": int(bo),
+             "league": lg_, "p_game_a": num(g), "p_series_a": num(p), "lineup_a": [x if isinstance(x, str) else None for x in la],
+             "lineup_b": [x if isinstance(x, str) else None for x in lb], "data_to": games["date"].max().isoformat(), "data_games": len(games), "why": w,
+             "inputs": {c: num(v) for c, v in x.items()}}
+            for a, b, s, bo, lg_, g, p, la, lb, w, x in zip(pr["team_a"], pr["team_b"], pr["start"], pr["best_of"], pr["league"], pr["p_game_a"], pr["p_series_a"],
+                                                            pr["lineup_a"], pr["lineup_b"], why, X.to_dict("records"))]
+    return [pa.get((a, b), 1 - pa.get((b, a), np.nan)) for a, b in zip(mk["team_key"], mk["opp_key"])], info, kept
 
 
-def log_track(res: pd.DataFrame, pre: str) -> None:
+def log_track(res: pd.DataFrame, pre: str, info: list[dict] | None = None, kept: dict | None = None) -> None:
     """Writes one model's rows. pre: "" for the primary model, "reference_" for the one that runs beside it."""
     # NaN is not valid JSON
     recs = [{k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in d.items()} for d in res.to_dict("records")]
@@ -779,15 +815,18 @@ def log_track(res: pd.DataFrame, pre: str) -> None:
     append_jsonl(pf, new)
     depth = {(d["venue"], d["market"], d["team"]): d for d in new}
     recs = [depth.get((d["venue"], d["market"], d["team"]), d) for d in recs]
-    append_jsonl(cf, rows_to_log(recs, read_jsonl(cf)))
+    cons = rows_to_log(recs, read_jsonl(cf))
+    append_jsonl(cf, cons)
+    shadow = [] if pre else first_per_series([d for d in recs if d["shadow"]], read_jsonl(sf_))
+    if info:  # what every logged number was made from, so it can be recomputed later
+        input_check.log_inputs(info, kept, {frozenset((d["team_key"], d["opp_key"])) for d in [*new, *cons, *shadow]}, PAPER)
     if pre:
         print(f"reference model: {len(new)} new picks -> {pf}")
         return
     # Shadow book (part L, B4; never a pick): the same rule for major leagues on Polymarket US, first
     # edge per series. "major_early" = Kalshi not quoting; openers are logged too, flagged `opener`.
     book = {False: "major_early", True: "major_kalshi_live", None: "major_kalshi_unknown"}
-    shadow = [add_depth({"book": book[d["kalshi_live"]], **d}) for d in
-              first_per_series([d for d in recs if d["shadow"]], read_jsonl(sf_))]
+    shadow = [add_depth({"book": book[d["kalshi_live"]], **d}) for d in shadow]
     append_jsonl(sf_, shadow)
     print(f"logged {len(new)} new paper picks ({int(res['pick'].sum()) - len(new)} already logged) -> {pf}; "
           f"{len(shadow)} new shadow picks (no orders placed)")
@@ -887,12 +926,18 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # The primary model, and the reference model that runs beside it all season (part N): same markets and guards,
     # its own blend weights, picks and settlement (files reference_*.jsonl). A failing reference never stops the primary.
     primary, ref = cfg.get("model", LIVE_NAME), cfg.get("reference")
-    tracks = [("", model_probs(primary, mk, mu, now, games, tg, pg), cfg["venues"])]
+    tracks = [("", primary, *model_probs(primary, mk, mu, now, games, tg, pg), cfg["venues"])]
     if ref:
         try:
-            tracks.append(("reference_", model_probs(ref["model"], mk, mu, now, games, tg, pg), ref["venues"]))
+            tracks.append(("reference_", ref["model"], *model_probs(ref["model"], mk, mu, now, games, tg, pg), ref["venues"]))
         except Exception as e:
             print(f"reference model {ref.get('model')}: ERROR {e!r}")
+    # Input alarm (user, 2026-12-24): each model's inputs against the backtest; a match with something off is skipped for that model.
+    alarm = {(model, frozenset((d["team_a"], d["team_b"]))): d["why"] for _, model, _, info, _, _ in tracks for d in info if d["why"]}
+    if alarm:
+        print(f"input alarm: {len(alarm)} model/match pairs skipped: " + "; ".join(f"[{m}] {' vs '.join(sorted(t))}: {' | '.join(w)}" for (m, t), w in [((d["model"], (d["match"],)), d["why"]) for _, _, _, info, _, _ in tracks for d in info if d["why"]][:5]))
+        if log:
+            input_check.raise_alarms([d for _, _, _, info, _, _ in tracks for d in info if d["why"]], ROOT)
     # Freshness guard: one day of missing results costs +0.0076 series log loss (freshness
     # staleness test), about twice the roster-lineup gain. Per team (part L, 2026-12-23): a finished
     # Leaguepedia match of either team that is not in our games blocks the match, whatever newer games
@@ -917,10 +962,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # Season-opener guard: the backtest never bet in a league's first 4 weeks (the rolling
     # rule needs 3 months of history) and on 2026 openers the model lost to the market
     # (log loss 0.654 vs 0.639). Openers are logged but never picked unless asked.
-    yr0 = pd.Timestamp(year=now.year, month=1, day=1, tz="UTC")
-    first_this_year = games[games["date"] >= yr0].groupby("league")["date"].min()
-    mk["opener"] = [(lg not in first_this_year.index) or (now - first_this_year[lg] < pd.Timedelta(days=28))
-                    for lg in mk["league"]]
+    mk["opener"] = opener_flags(games, mk["league"], mk["start"], now)
     L = lambda p: np.log(np.clip(p, 1e-3, 1 - 1e-3) / (1 - np.clip(p, 1e-3, 1 - 1e-3)))
     # Cheapest route (H36; in the primary strategy by the user's decision, 2026-12-22): on Kalshi the
     # same outcome can also be bought as NO on the opponent's market, at 1 - that market's YES bid.
@@ -932,8 +974,9 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     index = json.loads(xf.read_text(encoding="utf-8")) if xf.exists() else {}
     hours = lambda s: None if not s else round((now - pd.Timestamp(s)).total_seconds() / 3600, 2)
     out: list[dict] = []
-    todo = [(pre, strat, r) for pre, p, strat in tracks for r in mk.assign(p_model=p).itertuples(index=False)]
-    for pre, strat, r in todo:
+    todo = [(pre, model, strat, r) for pre, model, p, _, _, strat in tracks for r in mk.assign(p_model=p).itertuples(index=False)]
+    for pre, model, strat, r in todo:
+        off = (model, frozenset((r.team_key, r.opp_key))) in alarm
         s = strat.get(r.venue)
         if s is None:
             continue
@@ -944,7 +987,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                 continue
             sides = [(r.team, p_bl, r.ask + float(kalshi_fee(np.array([r.ask]))[0]))]
         elif r.venue == "polyus":
-            from lolbot.polyus import taker_fee
+            from lolbot.polyus import API_TAKER_THETA, taker_fee
             if not (r.ask - r.bid <= 0.15):  # empty or one-sided book: no executable price
                 continue
             sides = [(r.team, p_bl, r.ask + taker_fee(r.ask)), (r.opponent, 1 - p_bl, (1 - r.bid) + taker_fee(1 - r.bid))]
@@ -956,7 +999,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             edge = p - cost
             ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
             signal = bool(edge >= s["min_edge"] and 0.02 < cost < 0.98 and not r.stale_team and not r.reg_bo5
-                          and not r.busy_team and not r.unconfirmed and not r.bo2)
+                          and not r.busy_team and not r.unconfirmed and not r.bo2 and not off)
             pick = signal and ok_scope and (include_openers or not r.opener)
             k_live, k_mid = kalshi_view(all_kalshi, r.team_key, r.opp_key, r.start)
             seen_at = index.get(f"{'polymarket_us' if r.venue == 'polyus' else r.venue}|{r.market}", {})
@@ -973,7 +1016,8 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                 alt = 1 - ob + float(kalshi_fee(np.array([1 - ob]))[0])
             use_alt = alt is not None and alt < cost - 1e-9
             price = (1 - ob) if use_alt else (r.ask if team == r.team else 1 - r.bid)
-            out.append({"track": pre, "ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
+            b0 = r.ask if team == r.team else 1 - r.bid
+            out.append({"track": pre, "model": model, "ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
                         "event": r.event, "team": team,
                         "vs": r.opponent if team == r.team else r.team, "league": r.league,
                         "start": r.start.isoformat(), "team_key": r.team_key if team == r.team else r.opp_key,
@@ -985,8 +1029,9 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                         "bid": round(float(r.bid), 4), "ask": round(float(r.ask), 4), "edge": round(float(edge), 4), "pick": pick,
                         "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
                         "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team), "stale_team": bool(r.stale_team), "bo2": bool(r.bo2),
-                        "major": r.league in MAJOR_LEAGUES, "unconfirmed": bool(r.unconfirmed),
+                        "major": r.league in MAJOR_LEAGUES, "unconfirmed": bool(r.unconfirmed), "input_alarm": off,
                         "lead_h": round(float((r.start - now).total_seconds() / 3600), 2),
+                        "cost_api": round(float(b0 + taker_fee(b0, API_TAKER_THETA)), 4) if r.venue == "polyus" else None,  # at the API fee, for the record
                         "alt_route_cost": None if alt is None else round(alt, 4),
                         "price": round(float(price), 4),  # before the fee, at the route that is booked
                         "kalshi_live": k_live, "kalshi_mid": k_mid if k_mid is None or team == r.team else round(1 - k_mid, 4),
@@ -1003,11 +1048,12 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                 "stake"]].to_string(index=False))
     if log:
         PAPER.mkdir(parents=True, exist_ok=True)
-        log_track(res, "")
+        by = {pre: (info, kept) for pre, _, _, info, kept, _ in tracks}
+        log_track(res, "", *by[""])
         rf_ = both[both["track"] == "reference_"].drop(columns="track")
         if len(rf_):
             try:
-                log_track(rf_, "reference_")
+                log_track(rf_, "reference_", *by["reference_"])
             except Exception as e:
                 print(f"reference model: ERROR while logging {e!r}")
     return res

@@ -4,7 +4,7 @@ scripts/update_daily.ps1 (task "lolbot-daily-update").
 Before the first step it waits for the network (a woken laptop has none for a while), and steps that
 download are retried with growing pauses. An update that still failed, or was killed (sleep, shutdown),
 is run again by lolbot.watch (task "lolbot-update-watch"). --quick is the short version the watcher
-runs when a match has just finished: scoreboards -> bridge rows -> processed tables.
+runs when a match has just finished: scoreboards -> bridge rows -> processed tables -> ratings.
 
 Each step runs as its own process, so one failure never stops the rest. Every run writes:
   logs/daily/YYYY-MM-DD.log   full output of every step
@@ -142,7 +142,8 @@ def quick_steps(now: datetime) -> list[tuple[str, list[str], bool]]:
     since = (now - pd.Timedelta(days=3)).strftime("%Y-%m-%d")
     return [("Leaguepedia scoreboards", ["lolbot.lp_bridge", "fetch", "--since", since], True),
             ("Leaguepedia bridge rows", ["lolbot.lp_bridge", "rows"], True),
-            ("processed tables", ["lolbot.data"], True)]
+            ("processed tables", ["lolbot.data"], True),
+            ("hybrid ratings", ["lolbot.ratings", "--no-tune"], True)]  # the patch input of the next match needs the new games' ratings
 
 
 def run_step(name: str, args: list[str], log, timeout: int = 3600) -> dict:
@@ -265,6 +266,14 @@ def freshness() -> list[dict]:
                     "ok": a is not None and a <= PRICES_STALE_H, "level": "error",
                     "note": "" if a is not None and a <= PRICES_STALE_H else
                     "price logger not writing: check Task Scheduler task lolbot-price-logger and logs/price_logger.log"})
+    try:
+        from lolbot.input_check import newest_ok, rolling
+        from lolbot.freeze import check as frozen
+        out += [frozen(), newest_ok()]
+        odd = rolling()
+        out.append({"check": "inputs of the last 200 predictions", "value": f"{len(odd)} unlike the backtest", "ok": not odd, "level": "warn", "note": "; ".join(odd[:6])})
+    except Exception as e:
+        out.append({"check": "freeze and input checks", "ok": False, "level": "warn", "note": repr(e)[:200]})
     from lolbot.runs import missed
     for task, m in missed(24).items():
         if m["expected"]:
@@ -288,10 +297,12 @@ def write_status(results: list[dict], checks: list[dict], crit: set[str]) -> int
     STATUS.mkdir(parents=True, exist_ok=True)
     failed = [r for r in results if r["exit"] != 0]
     bad = [c for c in checks if not c["ok"] and c["level"] in ("error", "warn")]
+    from lolbot.input_check import recent
+    alarms = recent()  # matches the live picks skipped in the last 48 hours because an input looked wrong
     status = {"run_at": f"{_now():%Y-%m-%dT%H:%M:%SZ}", "steps": results, "checks": checks,
               "failed_steps": [r["step"] for r in failed], "stale": [c["check"] for c in bad]}
     (STATUS / "last_run.json").write_text(json.dumps(status, indent=1, default=str), encoding="utf-8")
-    if failed or bad:
+    if failed or bad or alarms:
         lines = [f"lolbot daily update {status['run_at']}: PROBLEMS", ""]
         for r in failed:
             lvl = "ERROR" if r["step"] in crit else "WARNING"
@@ -301,6 +312,7 @@ def write_status(results: list[dict], checks: list[dict], crit: set[str]) -> int
                     lines.append(f"    {v}")
         for c in bad:
             lines.append(f"{c['level'].upper()}: {c['check']} = {c.get('value')} {c.get('note', '')}")
+        lines += alarms
         ERRORS.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print("\n".join(lines))
         return 1

@@ -167,6 +167,13 @@ if CFG.get("reference"):
     six = lambda c: {(x["venue"], x["market"], x["team"]): x["p_model"] for x in c if x["kind"] == "all_series"}
     p1, p2 = six(cons), six(rc); same = [k for k in p1 if k in p2 and p1[k] is not None and p2[k] is not None]
     check("reference model: same all-series rows, its own probabilities", set(p1) == set(p2) and (not same or any(p1[k] != p2[k] for k in same)), f"{len(p1)} rows, mean difference {np.mean([abs(p1[k] - p2[k]) for k in same]) if same else 0:.3f}")
+from lolbot import input_check as IC
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    code = IC.reproduce(tmp / "paper")
+check("every logged number can be recomputed from its stored inputs and model", code == 0 and len(lines("inputs.jsonl")) > 0, buf.getvalue().splitlines()[0])
+al = lines("../data/status/input_alarms.jsonl"); print("  input alarms:", len(al), [f"[{x['model']}] {x['match']}: {x['why']}" for x in al][:4], "| model files", len(list((tmp / "paper/models").glob("*.gz"))), f"{sum(f.stat().st_size for f in (tmp / 'paper/models').glob('*.gz')) / 1e3:.0f} KB")
+check("no pick has an input alarm", not any(x["input_alarm"] for x in pk + sh))
 check("shadow book: majors only, never a pick", all(x["major"] and not x["pick"] and x["venue"] == "polyus" for x in sh), f"{len(sh)} rows {[x['book'] for x in sh]}")
 NOW[0] += pd.Timedelta(days=4); L.settle(); s = lines("settled.jsonl")
 if CFG.get("reference"):

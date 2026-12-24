@@ -55,6 +55,7 @@ PLAYER_FIELDS = ("GameId,Link,Name,Team,Side,Role,Champion,Kills,Deaths,Assists,
                  "DamageToChampions,VisionScore,PlayerWin,DateTime_UTC")
 ROLE = {"Top": "top", "Jungle": "jng", "Mid": "mid", "Bot": "bot", "Support": "sup"}
 MATCH_HOURS = 3
+PATCH_GAP = 10.0  # Leaguepedia patch minus OE patch (all 9,995 shared games of 2026)
 
 # Leaguepedia tournament token -> OE league, for competitions OE covers. The learned map
 # (champion-matched games) only knows a competition once OE has published some of its games,
@@ -136,10 +137,14 @@ def lp_games() -> pd.DataFrame:
 
 
 def oe_games() -> pd.DataFrame:
+    """OE's own games. The stand-in rows of earlier runs are in the tables too and must not count as OE games: until
+    2026-12-24 a stand-in game matched its own copy, so it dropped out at every second run, and stayed next to OE's
+    version (counted twice) once OE had the game."""
     pg = pd.read_parquet(PROC / "player_games.parquet", columns=["gameid", "date", "champion"])
+    pg = pg[~pg["gameid"].str.startswith("lp:")]
     ck = pg.groupby("gameid")["champion"].agg(_champ_key).rename("champ_key")
     gm = pd.read_parquet(PROC / "games.parquet")
-    return gm.merge(ck, on="gameid", how="left")
+    return gm[~gm["gameid"].str.startswith("lp:")].merge(ck, on="gameid", how="left")
 
 
 def match_games(lg: pd.DataFrame, og: pd.DataFrame) -> pd.DataFrame:
@@ -167,7 +172,9 @@ def build_maps(before: str) -> dict:
     mt = match_games(lg, og)
     print(f"maps: {len(mt):,} Leaguepedia games matched to OE (before {before}) "
           f"out of {len(lg):,} Leaguepedia / {len(og):,} OE")
-    x = mt.merge(lg, on="GameId").merge(og[["gameid", "league", "blue_key", "red_key", "blue_name", "red_name"]], on="gameid")
+    x = mt.merge(lg, on="GameId").merge(og[["gameid", "league", "blue_key", "red_key", "blue_name", "red_name", "patch"]], on="gameid")
+    # Leaguepedia numbers patches by year (26.24), OE by season (16.24): the usual gap over the newest shared games.
+    gap = (pd.to_numeric(x["Patch"], errors="coerce") - x["patch"]).round(2)[x["DateTime_UTC"].rank(ascending=False) <= 200].dropna()
     # Team1 is blue in Leaguepedia scoreboards; check against the champions in OE.
     team = pd.concat([x[["Team1", "blue_key"]].set_axis(["lp", "oe"], axis=1),
                       x[["Team2", "red_key"]].set_axis(["lp", "oe"], axis=1)])
@@ -197,7 +204,8 @@ def build_maps(before: str) -> dict:
                        "ratio": float((pp.loc[k, oe_col] / v[k].replace(0, np.nan)).median())}
     maps = {"before": before, "n_matched": int(len(mt)), "team": team_map.to_dict(),
             "team_agreement": float(agree.mean()), "league": league_map.to_dict(),
-            "player": player_map.to_dict(), "earned_gpm": [float(slope), float(icpt)], "check": chk}
+            "player": player_map.to_dict(), "earned_gpm": [float(slope), float(icpt)], "check": chk,
+            "patch_gap": float(gap.mode().iloc[0]) if len(gap) else PATCH_GAP}
     print(f"  teams {len(team_map)}, players {len(player_map)}, league tokens {len(league_map)}; "
           f"team-map agreement {agree.mean():.1%}; earned gpm = {slope:.3f} * gold/min {icpt:+.1f}; "
           f"per-minute checks {json.dumps({k: {a: round(b, 3) for a, b in v.items()} for k, v in chk.items()})}")
@@ -237,7 +245,7 @@ def to_oe_rows(lg: pd.DataFrame, lp_p: pd.DataFrame, maps: dict, og: pd.DataFram
                 "year": g.DateTime_UTC.year, "split": np.nan,
                 "playoffs": int(is_playoff_stage(g.Tournament, g.MatchId)), "date": g.DateTime_UTC,
                 "game": int(g.N_GameInMatch) if pd.notna(g.N_GameInMatch) else 1,
-                "patch": pd.to_numeric(g.Patch, errors="coerce"), "gamelength": mins * 60}
+                "patch": round(pd.to_numeric(g.Patch, errors="coerce") - maps.get("patch_gap", PATCH_GAP), 2), "gamelength": mins * 60}
         team_tot = {}
         for side, n, opp in (("Blue", "1", "2"), ("Red", "2", "1")):
             sp = ps[ps["side"] == side]

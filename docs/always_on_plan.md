@@ -26,13 +26,13 @@ Prices are from comparison sites, not the sellers' own pages; check before buyin
 **Do the venues allow it?** (Read on 2026-12-23. Not legal advice.)
 - **Kalshi.** The Developer Agreement (v1.1) applies to anyone using the API, with or without a key. It says nothing about where the program runs. It does say: you must be a Kalshi
   member; the API is only for your own trading; storing data is allowed only for that purpose; **data may not be shared with third parties**. This applies on the laptop today as much as on a server.
-- **Polymarket US.** Its documentation says the market-data endpoints need no key and allow 25 requests a second per address. **I could not read its Terms of Service**
+- **Polymarket US.** Its documentation says the market-data endpoints need no key and allow 25 requests a second per address. **Support confirmed on 2026-12-23 that our use is fine** (reply saved by the user). I could not read its Terms of Service myself
   (the page needs a browser). A third party quotes section 5 as "personal, non-commercial use in connection with your trading" with "scraping, bulk downloads" barred unless licensed.
   Its website checks location for trading and refuses VPNs or proxies; whether reading is affected isn't stated. A cloud address could be taken for a proxy.
 - **Leaguepedia and Google Drive:** normal signed-in use, no location rule found.
 - Any real trading later is tied to your own location. That is a second reason for the home PC.
 
-**Before anything is bought, from you:** (1) ~~confirm you are a Kalshi member~~ (confirmed 2026-12-23); (2) ~~read polymarket.us/tos sections 5 and 7~~ (the user reports on 2026-12-23 that price logging is allowed).
+**Before anything is bought, from you:** (1) ~~confirm you are a Kalshi member~~ (confirmed 2026-12-23); (2) ~~read polymarket.us/tos sections 5 and 7~~ (settled: Polymarket US support confirmed on 2026-12-23 that this use of the API is fine; the user has the reply saved).
 
 Sources: [Kalshi Developer Agreement](https://assets.kalshi.com/Kalshi-Developer-Agreement.pdf), [Polymarket US rate limits](https://docs.polymarket.us/api-reference/rate-limits.md),
 [Polymarket US data guide](https://docs.polymarket.us/data-guide/overview), [second-hand quote of its terms](https://github.com/doyledettro-maker/predictium-api/pull/4),

@@ -1,0 +1,120 @@
+{
+ "recorded": "2026-12-24T15:39:12Z",
+ "state": {
+  "python": "3.14.11",
+  "packages": {
+   "numpy": "2.5.5",
+   "pandas": "3.1.2",
+   "lightgbm": "4.7.0",
+   "scikit-learn": "1.10.0",
+   "scipy": "1.18.1",
+   "pyarrow": "26.0.1"
+  },
+  "code": {
+   "src/lolbot/bmodel.py": "aad4f47dfbb2c71197915e2dcc07630149d7355c2b6678a4303e0a6932de40cb",
+   "src/lolbot/live.py": "89c0765b5ec3178083f677e6d4b06d73acf7942ccc59b8b61009976184297066",
+   "src/lolbot/features.py": "20ae4bfb9ee7d1781c781556630072bcd245a40d33a8f9fdc67820b62ec8a775",
+   "src/lolbot/extra_features.py": "b1d000e08000f1d907fbd11b7907beb1355abdd1c53bb1fb217e857999e56d17",
+   "src/lolbot/lineups.py": "52412b82e3ac43202174ff398ccb2de71d13d76a4b71741dd3484288977b15df",
+   "src/lolbot/ratings.py": "8417e6313d80da0dd82536c2e895b8c120cc0f2edef8fb605241caba8e3c502f",
+   "src/lolbot/gbm.py": "28626e5e743e0b1e44b2548fc25b11f0b36237251cb339c27e0dd1d00a59ebeb",
+   "src/lolbot/evaluate.py": "e72ab7cee53d2500f9ba024e74f8c2664aade8453f4fa23eb2a7d9a40037deb3",
+   "src/lolbot/series_shape.py": "0329692f1afcf8377b372d5e865615b116dbbb6399aa750e4f506109b6a409d2",
+   "src/lolbot/data.py": "5e1c3f381801bda44b666256e7855be9927917767ae3339f1e99dd8435386db0",
+   "src/lolbot/lp_bridge.py": "8daa9f5c27c31370f4013f22dfc912484d74006d290048cefcef5819f860dca3",
+   "src/lolbot/identity.py": "6be3f0872ada0874d345ccf760515acabfcaee49c153c7f1cd7798cc70b45368",
+   "src/lolbot/matching.py": "c46e089b6eccaf08a7f0f1661780606e3f013d7af1f9ce903cbec72412be3273",
+   "src/lolbot/freshguard.py": "34063055525b57d5f583f18a9a519965c091630cfc57dc2d9acf6032d50a1a7e",
+   "src/lolbot/backtest.py": "a765f01ebe55bbd544fe4e6137c7931d294b3a3781156b72ca6fbf83ee0299c8",
+   "src/lolbot/polyus.py": "13d7c786aae7a084926c4765f46d0f8e1248bad11b4b69a0e43829ac298def39",
+   "src/lolbot/price_logger.py": "ff6a1e7ec616ee7b7e74ef63c20d49ea4366ae6438f9858d9e2c350eb018fe01",
+   "src/lolbot/leaguepedia.py": "58f3ecf521fcc428708474585294a4758127d55d32cef6229972b2903a215cfe",
+   "src/lolbot/oracles_elixir.py": "e701da5dbe73228a1af8482b14385baaf37097bfcde62932dc17c7ab04262261",
+   "src/lolbot/input_check.py": "8107ed66395a4c3340f9b1954c865b5daf9bf55b61a3b8709666596d4625c4fa",
+   "src/lolbot/h42.py": "1d5f022e3d4f5dde3316d3ace5c4278f596295a4cdf67fb240b386c551a0d148",
+   "src/lolbot/season_report.py": "c2916b1683607240b13d5832729b0db6d00d04d6dd89fd660b99b5703ac9e8aa",
+   "src/lolbot/daily.py": "479334d1b647166afae065572a0e2d9a1e75e8cf3dc0a6c1f4a70c97c23b14d2",
+   "src/lolbot/fsio.py": "badab74b9ff6ff407eae53c5a871b6dc953ccfe9d4370502190fc93ebdea2cda",
+   "src/lolbot/freeze.py": "544f7624996ea1cf888698a81afe46ae5478c9f63c0a7c05f6114ff33114e7a2",
+   "scripts/run_paper_picks.ps1": "e66d6b4c29bfc4ec040bfb4ea9960b779a2087cdef261a551565ad088b65358a",
+   "scripts/update_daily.ps1": "3fdecb711417ec2efe8bd39595921a2ded369cd1bf80c43d6c98638c11e8a2a4"
+  },
+  "model": {
+   "data/processed/trpr_model.txt": "c6d81e15ada551ea7dfcdac779e5448dfe96b9092b2b246e2f2a723d16af0629",
+   "data/processed/hybrid_tuning.csv": "f67d961ea91e3617be764413597a32d6c88512df0e87e5cb0d693c996fe985ec"
+  },
+  "calibration": {
+   "data/processed/trprroster_series_preds.parquet": "ec7eed1dffb2050229f37b7929c91f54dd771b73bd1f53eab6ff7ca8e9952f1f"
+  },
+  "strategy": {
+   "data/paper/strategy.json": "d31b8e72cca0555f25da7e709092c1bba1cb424cd254fb9975cc010eefe25947",
+   "docs/strategy_2027.md": "a7a1c292b1e578c906c2403290fda8a54d6debe4c42591b852c05b8a43491246",
+   "data/processed/input_baseline.json": "3de907e7d8c8cf51dde3044ab255573fe3bd75735abf65ffd22d02cc3434479f"
+  }
+ },
+ "strategy_json": {
+  "created": "2026-12-24T01:00:06+00:00",
+  "model": "bavg",
+  "history": "2026-01-01..2026-11-14",
+  "fitted": "scripts/search/weights.py: price and fresh prediction 6 h before the start, all leagues, as on 2026-12-21",
+  "venues": {
+   "kalshi": {
+    "w_market": 0.6413394181258818,
+    "w_model": 0.40280437677742,
+    "scope": "minor",
+    "min_edge": 0.06
+   },
+   "polymarket": {
+    "w_market": 0.7431203184998343,
+    "w_model": 0.2923903090291589,
+    "scope": "minor",
+    "min_edge": 0.06
+   },
+   "polyus": {
+    "w_market": 0.6752407026165432,
+    "w_model": 0.3604818472496967,
+    "scope": "minor",
+    "min_edge": 0.06,
+    "rule_from": "kalshi"
+   }
+  },
+  "reference": {
+   "model": "trpr",
+   "note": "the model used until 2026-12-23, unchanged weights; runs all season beside the primary",
+   "venues": {
+    "kalshi": {
+     "w_market": 0.7098213728198367,
+     "w_model": 0.36276829267652716,
+     "scope": "minor",
+     "min_edge": 0.06,
+     "hist_roi": 0.1832,
+     "hist_bets": 50
+    },
+    "polymarket": {
+     "w_market": 0.8164510734527093,
+     "w_model": 0.24120955292699983,
+     "scope": "minor",
+     "min_edge": 0.06,
+     "hist_roi": 0.2801,
+     "hist_bets": 46
+    },
+    "polyus": {
+     "w_market": 0.7358660931748537,
+     "w_model": 0.32815434136521776,
+     "scope": "minor",
+     "min_edge": 0.06,
+     "hist_roi": null,
+     "hist_bets": null,
+     "rule_from": "kalshi"
+    }
+   }
+  }
+ },
+ "history": [
+  {
+   "at": "2026-12-24T15:39:12Z",
+   "why": "first fingerprint, before the freeze (after the rehearsal fixes)",
+   "changed": []
+  }
+ ]
+}

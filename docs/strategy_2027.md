@@ -23,7 +23,7 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 | Settlement | $1 / $0; a voided match at the venue's settlement value | same |
 | Sides | the YES side of each team's market | both sides (YES ask or NO ask) |
 
-- **What the backtest says** (July–October 2026, model B, all corrections of part L; 2026 has been looked at about 507 times): Kalshi **146 bets,
+- **What the backtest says** (July–October 2026, model B, all corrections of part L; 2026 has been looked at about 513 times): Kalshi **146 bets,
   +22.1%** [+11.8, +32.2]; Polymarket US at the 0.11 fee **198 bets, +41.5%** [+30.6, +52.6]. The previous model through the same code: 145 bets, +21.7%, and 207 bets, +39.1%. **The expectation for 2027 stays about 0%** on Kalshi, and for Polymarket US as in
   section 5: these returns come from one good period, sizes were unknown, and January–June 2026 showed no edge.
 - **Model (since 2026-12-23):** `bavg`, "B average": the equal average on the logit scale of a LightGBM and a logistic regression, each with its own
@@ -61,7 +61,7 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
    Newer games of other teams don't matter. Forfeited and annulled matches are ignored.
 2. **Season opener:** the match's league started its 2027 season less than 4 weeks ago.
    **No picks are possible in January:** in 2024–2026 no minor-league match in January was past this
-   guard; the first ones were on February 12, 8 and 6. January rows are logged for section 5a's
+   guard; the first ones were on February 12, 8 and 6. The season is the year of the match, so a January match seen in December counts as an opener. January rows are logged for section 5a's
    all-series measures.
 3. **Regular-season Bo5** (H23): Bo5 outside playoffs is never picked.
 4. **Team mapping:** a market whose teams don't map to one unambiguous OE team pair is
@@ -81,6 +81,10 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 7. **Bo2** (part K): never picked. The model prices too many draws in true Bo2 leagues (34.9% vs 29.3%
    actual) and there are too few listed Bo2 series to fix and test it. Greek HLL regular splits were Bo2 in
    2026 (and six Rift Legends matches). Three-way (win/draw/win) Polymarket US markets are skipped as well.
+8. **Input alarm** (since 2026-12-24): every input of the prediction is compared with the backtest (first games of 2022–2026). The match is skipped, and
+   written to `logs/ERRORS.txt`, when an input that is missing in under 1% of the backtest is missing, when team form is missing although both teams have
+   played, when a value lies outside anything in the backtest (career game counts: 30% beyond it), when the days since a team's last game don't fit the
+   data, or when there is no probability. Tested on 2026's inputs (no results, no prices): 0.8% of matches. Applies to each model on its own.
 
 ## 3. What is not in the strategy (tested and not adopted)
 
@@ -107,6 +111,9 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
   either contract, both sides, spread 15¢ or less; empty when Kalshi couldn't be read), `kalshi_mid`, `market_age_h`,
   `first_seen`, `first_two_sided`, and `usd_0c` / `usd_1c` / `usd_2c` (dollars on offer at the signal price and up to 1¢ and
   2¢ above it, before fees). The two groups, `kalshi_live` true and false, are **reported separately all season**.
+- **Inputs are logged** for every pick, shadow pick and 6-hour row (`data/paper/inputs.jsonl`), with the trained model behind them (`data/paper/models/`);
+  `python -m lolbot.input_check reproduce` recomputes the logged probabilities.
+- The twice-daily update runs at 07:30 and 19:30 local time.
 - `lolbot-update-watch` (every 10 minutes) runs a failed, killed or missed daily update again, and a short update when
   Leaguepedia shows a finished match the data lacks.
 
@@ -114,7 +121,7 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 
 - **Expectation going in:** Kalshi about 0% per bet, possibly slightly negative (H30 failed:
   January–June showed no edge; July–October's conservative +18.8% may be specific to that
-  period). 2026 market results have been looked at about 470 times. Few bets are expected in
+  period). 2026 market results have been looked at about 513 times. Few bets are expected in
   January–March (Kalshi listed few minor-league matches early in 2026, the opener guard skips
   each league's first 4 weeks), so bets alone can't be judged before the autumn; section 5a uses all
   series for the earlier reads. **Polymarket US: about
@@ -294,11 +301,18 @@ below now applies.
 
 On that day: no open change above, `python scripts/dry_run_live.py 2026-08-05T06:03` passes, commit, and
 `git tag strategy-2027-frozen`. The tag covers this file and `live.py`; `data/paper/strategy.json` holds
-the blend weights quoted in section 1. Retraining on new games continues, as described there.
+the blend weights quoted in section 1; it lies outside Git, so its content and hash are stored in `docs/freeze_2027.json`, with the package versions and the
+hashes of the model code, the reference model's settings and calibration, the input baseline and this file. The daily update compares them and warns in
+`ERRORS.txt` about every change after the freeze (`python -m lolbot.freeze`). `python scripts/audit_strategy.py` compares this file with the live code. Retraining on new games continues, as described there.
 Bug fixes that make the code do what this file says are allowed and are dated below; anything that
 changes which matches are picked, at what price or stake, needs the user's OK.
 
 ## Change log
+
+- 2026-12-24: on the user's instruction. Input alarm (guard 8), input log, freeze fingerprint, audit of this file against the code. The edge, timing, stakes, scope and
+  weights are unchanged. Bug fixes in the live code, both models: stand-in games already in OE were counted twice; stand-in games could disappear at every second
+  update; stand-in games carried Leaguepedia's patch number (26.24) instead of OE's (16.24), so each looked like a new patch; the season-opener guard used today's
+  year, so on December 31 it let January matches through; short updates didn't refresh the ratings behind the patch input. The API fee cost is now logged, as section 1 says.
 
 - 2026-12-23: part N, on the user's instruction. **Model changed to "B average" (`bavg`)** after it passed all four adoption gates (research log, part N); slopes and blend weights refitted for it. Edge (6¢), timing, guards and stakes are unchanged.
   The previous model runs all season as a paired reference with its own weights, picks and settlement. H42 uses `bavg`'s picks; its 94% final read is accepted.
