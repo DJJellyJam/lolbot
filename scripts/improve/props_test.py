@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness as H  # noqa: E402
 
 POS = ["top", "jng", "mid", "bot", "sup"]
-HALF = [pd.Timestamp(x, tz="UTC").value for x in ("2022-01-01", "2022-07-01", "2023-01-01", "2023-07-01", "2024-01-01", "2024-07-01", "2025-01-01", "2025-07-01", "2026-01-01")]
+HALF = [pd.Timestamp(x, tz="UTC").value for x in ("2022-01-01", "2022-07-01", "2023-01-01", "2023-07-01", "2024-01-01", "2024-07-01", "2025-01-01", "2025-07-01", "2026-01-01", "2026-07-01", "2027-01-01")]
 
 
 def prep(box):
@@ -26,9 +26,15 @@ def prep(box):
     import asof as A
     from lolbot import player_props as P
     J, rec = pickle.loads((b / "jobs.pkl").read_bytes())
-    pr = pd.read_parquet(b / "pred_now.parquet")
-    pg = pd.read_parquet(b / "proc" / "player_games.parquet", columns=["gameid", "date", "league", "side", "position", "player_key", "team_key", "result", "kills", "deaths", "assists"])
-    gm = pd.read_parquet(b / "proc" / "games.parquet", columns=["gameid", "gamelength", "blue_key", "red_key", "series_id", "game"])
+    src = b / "proc" if box != "b26" else b.parent / "proc26"
+    if box == "b26":  # only the map chances of 2026; nothing here compares them with results
+        import engine as E
+        s = E.data()["s"].set_index("row").loc[J["row"]]
+        pr = pd.DataFrame(dict(gameid=A.tables()["g"]["gameid"].to_numpy()[J["row"]], pg=pd.read_parquet(b / "pg.parquet")["pg"], **{c: s[c].to_numpy() for c in ("minor", "day", "best_of", "league")}))
+    else:
+        pr = pd.read_parquet(b / "pred_now.parquet")
+    pg = pd.read_parquet(src / "player_games.parquet", columns=["gameid", "date", "league", "side", "position", "player_key", "team_key", "result", "kills", "deaths", "assists"])
+    gm = pd.read_parquet(src / "games.parquet", columns=["gameid", "gamelength", "blue_key", "red_key", "series_id", "game"])
     d = P.rows(pg, gm)
     nm = P.norms(d[d["t"] < HALF[0]])
     g = A.tables()["g"]
@@ -76,8 +82,15 @@ def prep(box):
                         o10[i, s, r] = v[x].mean(0)
     keep = ok & (win[:, 0] >= 0)
     take = lambda x: x[keep]
-    pickle.dump(dict(d=d, nm=nm, m=m[keep].reset_index(drop=True), J=J.loc[keep, ["gameid", "T", "minor", "day", "best_of"]].reset_index(drop=True), y={k: take(v) for k, v in y.items()}, win=take(win), started=take(started),
-                     s10=take(s10), med=take(med), c10=take(c10), o10=take(o10)), open(b / "props.pkl", "wb"))
+    out = dict(d=d, nm=nm, m=m[keep].reset_index(drop=True), J=J.loc[keep, ["gameid", "T", "minor", "day", "best_of"]].reset_index(drop=True), y={k: take(v) for k, v in y.items()}, win=take(win), started=take(started),
+               s10=take(s10), med=take(med), c10=take(c10), o10=take(o10))
+    if box == "b26":  # the models are fitted on 2021-25 as well
+        old = pickle.load(open(b.parent / "base" / "props.pkl", "rb"))
+        assert all(np.allclose(old["nm"][k], nm[k], atol=2e-3) for k in "kda"), "the normals differ"
+        cat = lambda x, y: pd.concat([x, y], ignore_index=True) if isinstance(x, pd.DataFrame) else np.concatenate([x, y])
+        out = {**{k: ({j: cat(old[k][j], out[k][j]) for j in out[k]} if k == "y" else cat(old[k], out[k])) for k in out if k not in ("d", "nm")}, "d": d, "nm": old["nm"]}
+        (b / "props_setup.json").write_text((b.parent / "base" / "props_setup.json").read_text())
+    pickle.dump(out, open(b / "props.pkl", "wb"))
     print("matches", keep.sum(), "assumed starters who started", round(started[keep].mean(), 4))
 
 

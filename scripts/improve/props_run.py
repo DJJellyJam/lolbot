@@ -53,7 +53,14 @@ def nb_pmf(mu, r):
     return p / p.sum(-1, keepdims=True)
 
 
-def run(box, window, draws=3000, start=None):
+def chunk(m, q, draws, maps, seed):
+    from lolbot import player_props as P
+    x = P.simulate(m, q, draws, maps=maps, seed=seed, series=maps == 2)
+    return {k: P.distribution(P.total(x[s], maps, "void"), TOP).reshape(len(q["p"]), 2, 5, -1).astype(np.float32) for k, s in zip(STAT, P.STATS)}
+
+
+def run(box, window, draws=2000):
+    from concurrent.futures import ProcessPoolExecutor
     from lolbot import player_props as P
     b = H.setup(box)
     z = pickle.load(open(b / "props.pkl", "rb"))
@@ -65,20 +72,23 @@ def run(box, window, draws=3000, start=None):
     t = t[use]
     q = P.features(P.History(z["d"][z["d"]["t"] < hi], z["nm"], s), z["m"])
     mm = models(z, q, t)
-    print({k: (np.round(v.beta, 2).tolist(), round(v.pace, 3), v.own.round(3).tolist(), round(v.conc_k, 1), round(v.conc_d, 1), v.conc_a.round(1).tolist(), {a: np.round(b, 2).tolist() for a, b in v.shape.items()}) for k, v in list(mm.items())[-1:]})
+    print({k: (np.round(v.beta, 2).tolist(), v.pace.round(3).tolist(), v.own.round(3).tolist(), round(v.conc_k, 1), round(v.even_d, 3), v.conc_a.round(1).tolist(), {a: np.round(b, 2).tolist() for a, b in v.shape.items()}) for k, v in list(mm.items())[-1:]})
     te = np.flatnonzero(t >= lo)
     res = {}
     for maps in (1, 2):
         base, y2, good = baselines(z, t, maps == 2)
         i = te if maps == 1 else te[(z["win"][te, 1] >= 0) & (z["m"]["best_of"].to_numpy()[te] >= 2)]
         pm = {k: np.empty((len(i), 2, 5, TOP + 1), np.float32) for k in STAT}
-        for a, e in zip(HALF[:-1], HALF[1:]):
-            j = np.flatnonzero((t[i] >= a) & (t[i] < e))
-            for c in range(0, len(j), 50):
-                h = j[c:c + 50]
-                x = P.simulate(mm[a], {k: v[i[h]] for k, v in q.items()}, draws, maps=maps, seed=int(c) + 7, series=maps == 2)
-                for k, st in zip(STAT, P.STATS):
-                    pm[k][h] = P.distribution(P.total(x[st], maps, "void"), TOP).reshape(len(h), 2, 5, -1)
+        with ProcessPoolExecutor(5) as ex:
+            fs = []
+            for a, e in zip(HALF[:-1], HALF[1:]):
+                j = np.flatnonzero((t[i] >= a) & (t[i] < e))
+                for c in range(0, len(j), 50):
+                    h = j[c:c + 50]
+                    fs.append((h, ex.submit(chunk, mm[a], {k: v[i[h]] for k, v in q.items()}, draws, maps, c + 7)))
+            for h, f in fs:
+                for k, v in f.result().items():
+                    pm[k][h] = v
         res[maps] = dict(i=i, model=pm, base={k: tuple(x[i] for x in v) for k, v in base.items()}, y={k: v[i] for k, v in y2.items()}, good=good[i], med=z["med"][i] * maps, avg=z["s10"][i] * maps, p=z["m"]["p"].to_numpy()[i],
                          minor=z["J"]["minor"].to_numpy(bool)[i], day=z["J"]["day"].to_numpy()[i], league=z["m"]["league"].to_numpy()[i])
         print("maps", maps, "matches", len(i), flush=True)

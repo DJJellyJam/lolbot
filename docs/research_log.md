@@ -2320,7 +2320,8 @@ organisers collect lineups the day before the match (EM rulebook 2024), but no p
 - *Pass.* Tuned on 2022-23, then 2024-25 once: minor-league log loss difference with its 90% interval below 0, calibration error not worse, and for (b) also better than its control (90% interval below 0).
   Passing only by softening is not a lineup gain and doesn't count.
 
-**B2 plan: start of season (written 2026-12-24, before any result).** Not H15 (which added openers' features and flags).
+**B2 plan: start of season (written 2026-12-24, before any result).** Not H15 (which faded the team-form
+inputs by roster overlap); these arms act on the ratings and on the uncertainty. The measurement is done on 2022-23 first; 2024-25 is described only after its one look.
 - *First a measurement* (2022-25): log loss, calibration error and the log loss of a favourite-free guess, for the first 4 weeks of each league's split after a break of 21 days or more, by week, against the rest.
 - *Arms*, all on the rating or its use, B's members retrained with them: (a) more weight on player ratings when k of 5 starters are new to the team: w = w0 + (w1 - w0) x k/5; (b) team rating pulled to its
   league's mean by the share of the roster that changed since the team's previous split instead of a fixed yearly amount; (c) more uncertainty: the series logit is multiplied by 1 - c x (mean share of new
@@ -2358,3 +2359,32 @@ organisers collect lineups the day before the match (EM rulebook 2024), but no p
   the model. Joining them (`lolbot.team_ids`) with the rows: 331 -> 260 (10.9% -> 8.6%). 181 (6.0%) are due to competitions OE doesn't cover, rightly blocked.
 - **Deviation from the plan:** the accuracy test of the joined names is not run. In 2020-25 only a few bare names qualify, far too few matches to measure anything; it is a repair of the data (one team, one history), not a model idea.
 - State: both are written and tested but **switched off** (`data.KEEP_STAND_INS = None`; `team_ids` not used) until the user agrees. Source delays are logged since 2026-12-24 (`python -m lolbot.source_lag`).
+
+**C, settings fixed on 2022-23 (before 2024-25).** Half-lives 25 games (player), 30 (team), 20 (league); weights of the normal 30 / 60 / 120; other outcome 0.7; opponent-by-position exponent 0.5; player factor in a
+series 0.10. Results barely depend on them. Two repairs during tuning: the pace factor has its own strength for winner and loser (one common strength made counts too spread out), and deaths are shared out more evenly than by
+chance. No other change after this line.
+
+### C result: player kills, deaths, assists (2024-25 once, 2026 player stats once, no prices)
+
+Lines = the assumed starter started and has 3+ earlier games (89% of assumed starters started). Difference in score against the stronger stand-in (last-10 average adjusted for opponent and win chance), 90% interval by match day:
+
+| | 2024-25 count | 2024-25 over/under | 2026 count | 2026 over/under |
+|---|---|---|---|---|
+| Map 1 kills | -0.004 [-0.006, -0.002] | -0.005 [-0.006, -0.005] | -0.007 [-0.009, -0.004] | -0.007 [-0.008, -0.006] |
+| Map 1 deaths | -0.016 [-0.018, -0.015] | -0.009 [-0.010, -0.008] | -0.020 [-0.023, -0.018] | -0.009 [-0.010, -0.008] |
+| Map 1 assists | -0.024 [-0.026, -0.022] | -0.012 [-0.014, -0.011] | -0.024 [-0.027, -0.020] | -0.008 [-0.010, -0.007] |
+| Maps 1-2 kills | **-0.002 [-0.005, +0.001]** | -0.008 [-0.009, -0.007] | **-0.003 [-0.007, +0.001]** | -0.011 [-0.013, -0.009] |
+| Maps 1-2 deaths | -0.020 [-0.023, -0.018] | -0.012 [-0.013, -0.010] | -0.017 [-0.021, -0.013] | -0.010 [-0.012, -0.008] |
+| Maps 1-2 assists | -0.015 [-0.019, -0.011] | -0.014 [-0.016, -0.013] | -0.021 [-0.025, -0.016] | -0.008 [-0.011, -0.006] |
+
+Against the plain last-10 average the over/under gain is -0.020 to -0.047 everywhere.
+- **Verdict by the written rule:** map 1 passes for all three stats. Maps 1-2 pass for deaths and assists; for kills the exact count is only level with the adjusted average (over/under is better).
+- **Calibration slope** of over chances: 0.93-1.00 on map 1, 0.90-1.01 on maps 1-2 (rule 0.9-1.1); lowest by position: support deaths 0.85, bot deaths 0.87.
+- **Weakness: too few overs.** Mean over chance against reality, maps 1-2: kills 0.481 / 0.509 (2024-25), 0.484 / 0.506 (2026); deaths 0.484 / 0.518, 0.475 / 0.505; assists 0.487 / 0.513, 0.501 / 0.515. Map 1: 1 to 2 points.
+  Kill rates rose after the years the model leans on. Not repaired here, because that would tune on the test years; a running level correction is the first thing to try, on games from January 2027. Until then
+  an "under" from this model needs about 3 points more than it shows.
+- **Moving together** (simulated / multiplied single chances / real, map 1, 2026): bot kills + support assists over 34.1 / 23.7 / 35.1%; mid + bot kills over 26.2 / 21.5 / 26.3%; whole team over (5 picks) 13.2 / 3.6 / 13.0%.
+  Correlations of team-mates and opponents agree within 0.05. Both mids over is underestimated (17.2 / 19.2 / 19.3%).
+- **What this doesn't show.** Stand-in lines are the median of the last ten games. A real line knows the lineup, the opponent and the favourite, and moves. The hit rates at stand-in lines (65-72%) say nothing about
+  hit rates at real lines, and beating stand-in lines doesn't prove real ones can be beaten. Pay-outs for entries of team-mates are also often cut because they move together.
+- Maps 1-3 and 1-5 come from the same simulation but weren't scored separately. Looks at 2026 market results: unchanged (513); this was the one permitted look at 2026 player stats.

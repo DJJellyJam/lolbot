@@ -150,10 +150,10 @@ def design(q: dict, win: int):
 @dataclass
 class Model:
     beta: np.ndarray            # [loss, win] x design columns
-    pace: float                 # sd of the log factor both teams share
+    pace: np.ndarray            # [loss, win] strength of the pace factor both teams share (sd of its log)
     own: np.ndarray             # [loss, win] sd of each team's own log factor
-    conc_k: float               # Dirichlet weight of the kill shares; death shares
-    conc_d: float
+    conc_k: float               # Dirichlet weight of the kill shares
+    even_d: float               # deaths are spread more evenly than by chance: share of the "one death each" rounds that happen
     conc_a: np.ndarray          # per position
     exe: float                  # deaths without a killer, per death
     shape: dict = field(default_factory=dict)  # best_of -> (a, log kappa) of the series shape
@@ -179,8 +179,11 @@ class Model:
         r = tk - mu
         both = max((r[:, 0] * r[:, 1]).sum() / (mu[:, 0] * mu[:, 1]).sum(), 1e-4)
         tot = [max(((r ** 2 - tk)[side == w]).sum() / (mu ** 2)[side == w].sum(), 1e-4) for w in (0, 1)]
-        pace = np.sqrt(np.log1p(both))
-        own = np.array([np.sqrt(max(np.log1p(v) - pace ** 2, 1e-4)) for v in tot])
+        both, tot = np.log1p(both), [np.log1p(v) for v in tot]                 # covariance and variances of the two log factors
+        a = np.clip(both * np.sqrt(tot[1] / tot[0]) / np.sqrt(both), 0, None) if both < np.sqrt(tot[0] * tot[1]) else tot[1] / np.sqrt(tot[1])
+        a = min(max(a, both / np.sqrt(tot[0])), np.sqrt(tot[1]))               # the winner's strength; the loser's gives the covariance
+        pace = np.array([min(both / a, np.sqrt(tot[0])), a])
+        own = np.sqrt(np.maximum(np.array(tot) - pace ** 2, 1e-6))
         pick = lambda s: np.take_along_axis(s, side[:, :, None, None], 2)[:, :, 0]
 
         def conc(c, s):
@@ -188,6 +191,9 @@ class Model:
             f = lambda lk: -np.mean(gammaln(np.exp(lk)) - gammaln(np.exp(lk) + t.sum(1)) + (gammaln(t + np.exp(lk) * s) - gammaln(np.exp(lk) * s)).sum(1))
             return float(np.exp(minimize_scalar(f, bounds=(1, 9), method="bounded").x))
 
+        td, sd = y["d"].sum(2), pick(q["sd"])
+        even = 1 - ((y["d"] - td[..., None] * sd) ** 2).sum() / (td[..., None] * sd * (1 - sd)).sum()
+        even = float(np.clip(even, 0, .9))
         ca = []
         sa = pick(q["sa"])
         for i in range(5):
@@ -195,13 +201,12 @@ class Model:
             ok = a <= m
             f = lambda lk: -np.mean((betaln(a + np.exp(lk) * s, m - a + np.exp(lk) * (1 - s)) - betaln(np.exp(lk) * s, np.exp(lk) * (1 - s)))[ok])
             ca.append(float(np.exp(minimize_scalar(f, bounds=(1, 9), method="bounded").x)))
-        return cls(beta, float(pace), own, conc(y["k"], pick(q["sk"])), conc(y["d"], pick(q["sd"])), np.array(ca), exe, shape or {})
+        return cls(beta, pace, own, conc(y["k"], pick(q["sk"])), even, np.array(ca), exe, shape or {})
 
 
 def means(m: Model, q: dict) -> dict:
     """Expected count per player on map 1: {stat: [n, 2, 5]}, also given a loss or a win ({stat: ..., stat+'_by': [n, 2 sides, 2 outcomes, 5]})."""
-    adj = [np.exp((m.pace ** 2 + s ** 2) / 2) * 0 + 1 for s in m.own]  # beta is fitted on the mean itself
-    mu = np.stack([np.exp(design(q, w) @ m.beta[w]) * adj[w] for w in (0, 1)], 2)   # n, side, outcome
+    mu = np.stack([np.exp(design(q, w) @ m.beta[w]) for w in (0, 1)], 2)            # n, side, outcome
     k = mu[..., None] * q["sk"]
     d = (mu[:, ::-1, ::-1] / (1 - m.exe))[..., None] * q["sd"]
     a = (mu[..., None] - k) * q["sa"]
@@ -235,11 +240,11 @@ def simulate(m: Model, q: dict, n: int = 10_000, maps: int | None = None, seed: 
             live |= (bo == 2)[:, None] & (j < 2)
         w = g.random((M, n)) < p
         o = np.stack([w, ~w], 2).astype(int)                                              # outcome per side
-        common = g.standard_normal((M, n)) * m.pace
+        common = g.standard_normal((M, n))
         lam = np.empty((M, n, 2))
         for s in (0, 1):
-            sd = m.own[o[:, :, s]]
-            lam[:, :, s] = mu[ix, s, o[:, :, s]] * np.exp(common + sd * g.standard_normal((M, n)) - (m.pace ** 2 + sd ** 2) / 2)
+            sd, pc = m.own[o[:, :, s]], m.pace[o[:, :, s]]
+            lam[:, :, s] = mu[ix, s, o[:, :, s]] * np.exp(pc * common + sd * g.standard_normal((M, n)) - (pc ** 2 + sd ** 2) / 2)
         tk = g.poisson(lam)
         kills = np.empty((M, n, 2, 5), int)
         for s in (0, 1):
@@ -248,8 +253,10 @@ def simulate(m: Model, q: dict, n: int = 10_000, maps: int | None = None, seed: 
             kills[:, :, s] = g.multinomial(tk[:, :, s], z / z.sum(2, keepdims=True))
         for s in (0, 1):
             td = tk[:, :, 1 - s] + g.poisson(tk[:, :, 1 - s] * m.exe)
-            z = g.standard_gamma(m.conc_d * q["sd"][ix, s, o[:, :, s]]) + 1e-12
-            out["deaths"][:, :, j, 5 * s:5 * s + 5] = g.multinomial(td, z / z.sum(2, keepdims=True))
+            sd = q["sd"][ix, s, o[:, :, s]]
+            each = np.minimum(g.binomial(td // 5, m.even_d), np.floor(td * sd.min(2)).astype(int))   # rounds in which everyone dies once
+            z = np.maximum(td[..., None] * sd - each[..., None], 0) + 1e-9
+            out["deaths"][:, :, j, 5 * s:5 * s + 5] = each[..., None] + g.multinomial(td - 5 * each, z / z.sum(2, keepdims=True))
             r = q["sa"][ix, s, o[:, :, s]]
             r = g.beta(m.conc_a * r, m.conc_a * (1 - r))
             out["assists"][:, :, j, 5 * s:5 * s + 5] = g.binomial(tk[:, :, s, None] - kills[:, :, s], r)

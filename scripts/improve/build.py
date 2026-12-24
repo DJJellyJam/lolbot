@@ -1,6 +1,7 @@
 """Part R: processed tables and feature blocks for the 2020-25 tests, cut at 2026-01-01 when they are read. -> data/search/<name>/{proc,prep}
 
   python scripts/improve/build.py base          (OE's own games)
+  python scripts/improve/build.py moves         (base with the older roster moves; for B1 and B2)
   python scripts/improve/build.py fill          (plus the games of 2022-25 that OE lacks in covered competitions, as stand-in rows)
 """
 import json
@@ -58,6 +59,9 @@ def stand_ins():
 R.low_priority()
 for d in (PROC, PREP):
     d.mkdir(parents=True, exist_ok=True)
+if name == "moves":  # the same games as "base"
+    for f in ("team_games", "player_games", "series", "games"):
+        shutil.copy2(BOX.parent / "base" / "proc" / f"{f}.parquet", PROC)
 if not (PROC / "games.parquet").exists():
     raw = data.load_raw([f for f in data.raw_files() if f.name[:4] <= "2025"], include_bridge=False)
     if name == "fill":
@@ -73,6 +77,9 @@ if not (PROC / "games.parquet").exists():
         d.to_parquet(PROC / f"{n}.parquet", index=False)
 shutil.copy2(ROOT / "data/processed/hybrid_tuning.csv", PROC)
 rc = pd.read_parquet(B.LP / "roster_changes.parquet")
+if name == "moves":  # with the moves of 2019-07 to 2023-09 (old_moves.py)
+    old = pd.concat([pd.read_parquet(f) for f in sorted((B.LP / "moves").glob("moves_*.parquet"))], ignore_index=True)
+    rc = pd.concat([old[old["date"] < rc["date"].min()], rc], ignore_index=True).drop_duplicates()
 rc[rc["date"] < CUT].to_parquet(PROC / "roster_changes.parquet", index=False)
 ratings.PROC = extra_features.PROC = PROC
 r0 = pd.read_csv(PROC / "hybrid_tuning.csv").sort_values("logloss").iloc[0]

@@ -12,9 +12,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+START, END = "2021-07-01", "2026-01-01"
+
+
 def setup(box):
+    global START, END
     b = ROOT / "data" / "search" / box
-    os.environ.update(LOLBOT_SEARCH_PROC=str(b / "proc"), LOLBOT_SEARCH_PREP=str(b / "prep"), LOLBOT_SEARCH_END="2026-01-01")
+    proc, prep = b / "proc", b / "prep"
+    if box == "b26":  # map chances of 2026, only as an input of the player-stats test (part C); never scored
+        START, END, proc, prep = "2026-01-01", "2027-01-01", b.parent / "proc26", b.parent / "prep26"
+        b.mkdir(exist_ok=True)
+    os.environ.update(LOLBOT_SEARCH_PROC=str(proc), LOLBOT_SEARCH_PREP=str(prep), LOLBOT_SEARCH_END=END)
     for p in (ROOT / "src", ROOT / "scripts" / "search"):
         if str(p) not in sys.path:
             sys.path.insert(0, str(p))
@@ -27,7 +35,6 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 HOUR = 3600 * 10**9
-START, END = "2021-07-01", "2026-01-01"
 
 
 def configs():
@@ -39,7 +46,7 @@ def jobs():
     """Every series from 2021-07: its first game's row and the newest update at least 24 h 15 min before the start."""
     import asof as A
     import engine as E
-    s, st, u = E.data()["s"], A.tables()["start"], A.updates("2021-06-01", END)
+    s, st, u = E.data()["s"], A.tables()["start"], A.updates(str(pd.Timestamp(START) - pd.Timedelta(days=30))[:10], END)
     r = s.loc[(s["t"] >= E.ts(START)) & (s["t"] < E.ts(END)), "row"].to_numpy()
     return A.prepare(pd.DataFrame(dict(row=r, U=u[np.searchsorted(u, st[r] - 24 * HOUR - HOUR // 4, side="right") - 1])), HOUR)
 
@@ -121,7 +128,7 @@ def show(name, r):
     print(f"{name:42s} n {r['n']:6d}  {r['old']:.4f} -> {r['new']:.4f}  {r['diff']:+.5f} [{r['lo']:+.5f}, {r['hi']:+.5f}]  ECE {r['ece_old']:.4f} -> {r['ece_new']:.4f}", flush=True)
 
 
-WINDOW = {"2022-23": ("2022-01-01", "2024-01-01"), "2024-25": ("2024-01-01", "2026-01-01")}
+WINDOW = {"2022-23": ("2022-01-01", "2024-01-01"), "2024-25": ("2024-01-01", "2026-01-01"), "2026": ("2026-01-01", "2027-01-01")}  # 2026: player stats only (part C)
 
 
 def within(d, w):
@@ -138,6 +145,13 @@ if __name__ == "__main__":
     import pickle
     (out / "jobs.pkl").write_bytes(pickle.dumps((J, rec)))
     print("jobs", len(J), round(time.time() - t0), "s", flush=True)
+    if box == "b26":
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(2) as ex:
+            p = mix(*[f.result() for f in [ex.submit(member, box, w, J, rec) for w in ("lgb", "logit")]])
+        J.assign(pg=p).to_parquet(out / "pg.parquet", index=False)
+        print("saved", len(J), "missing", int(np.isnan(p).sum()), flush=True)
+        sys.exit()
     d = predict(box, J, rec)
     d.to_parquet(out / f"pred_{tag}.parquet", index=False)
     print(box, tag, "saved", len(d), "missing", int(d["pg"].isna().sum()), round(time.time() - t0), "s", flush=True)
