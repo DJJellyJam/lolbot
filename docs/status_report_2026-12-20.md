@@ -1,6 +1,6 @@
 # lolbot: status report for review
 
-**Date:** 2026-12-23 (fifteenth update: new model adopted, M2, M3; first version 2026-12-20)
+**Date:** 2026-12-23 (sixteenth update, 21:43: overnight progress; first version 2026-12-20)
 **Looks at 2026 market results so far:** about 513 (kept current in every update; see section 8).
 **Purpose:** research a model that estimates win probabilities for professional League of Legends matches and compares them with prediction-market prices (Kalshi, Polymarket and Polymarket US), to find betting edges.
 **Status:** research and paper-trading tooling only. No orders have ever been placed. The user plans to trade the 2027 season with real money on Kalshi and Polymarket US; that needs a change to the ground rules and an order layer that doesn't exist yet (section 9).
@@ -37,13 +37,13 @@
 - **B predicts better; it isn't shown to bet better.** The results are nearly the same, and the bets only one model makes are too few to tell them apart.
 - The current model's row uses the corrected code. The published figures were 137 bets, +23.3% and 197 bets, +41.7%.
 
-**3. Overnight job** (20:31 local, still running)
+**3. Overnight job** (21:43 local, all three programs running, no errors)
 
 | Part | Progress |
 |---|---|
-| B1. Leaguepedia player rows | 27 of 72 months. The last ones took 4–5 minutes each, so it could finish around midnight, or by early morning if the site slows it down again. It may run until December 26, 12:00 |
-| B2. Wider setting ranges, 2022–23 only | Running until 06:30. No result yet |
-| B3. Second divisions in the ratings | Written and tested on two months: 97.5% of players match by name (needed: 95%). Starts by itself when B1 and B2 are done |
+| B1. Leaguepedia player rows | 35 of 72 months. The last eight took about 9 minutes each, so expected to finish around 03:30. It may run until December 26, 12:00 |
+| B2. Wider setting ranges, 2022–23 only | 851 trials done; runs until 06:30. No verdict before the final report |
+| B3. Second divisions in the ratings | Waiting; starts by itself when B1 and B2 are done. Tested on two months: 97.5% of players match by name (needed: 95%) |
 
 - **Keep the charger in and the lid open tonight.** The laptop was unplugged at 19:06 and slept from 19:20 to 19:35. The 19:30 update started five minutes late and finished normally.
 - Nothing from this job can replace the model before the freeze. A clear winner can only run as a shadow.
@@ -88,15 +88,15 @@ to `data/reports/FIRST_MARKET.md`, which is repeated at the top of the weekly su
 
 The primary betting rule is unchanged and everything is paper only.
 
-**Running now** (18:10 local, 2026-12-23)
+**Running now** (21:43 local, 2026-12-23)
 
 | Task | Status |
 |---|---|
-| Price logger, every 10 minutes | 115 runs since 2026-12-22 23:12, no failures, longest gap 10 minutes |
-| Update watcher, every 10 minutes | 108 completed runs, no failures. Longest gap 20 minutes, around 10:53, when my Leaguepedia download was using up the shared rate limit; fixed the same morning |
-| Daily update, 07:30 and 19:30 | Last run 07:30 today, succeeded; next 19:30 today |
+| Price logger, every 10 minutes | Running, last at 21:34. 118 runs in the 24 hours to 19:49, no failures. No LoL match markets open on Kalshi or Polymarket US yet |
+| Update watcher, every 10 minutes | Running, last at 21:33. 117 of about 118 runs in the 24 hours to 19:49, no failures |
+| Daily update, 07:30 and 19:30 | The 19:30 run succeeded (finished 19:49, nothing stale); next 07:30 on December 24 |
 | Paper picks | Start 2027-01-02. No primary picks expected before February |
-| Model search and Leaguepedia history | Finished 15:34 and 15:31; nothing left running |
+| Overnight job | Running, see section 3 at the top |
 
 **1. H42, the early-listing test (strategy 5c), amended before any 2027 data**
 
