@@ -166,44 +166,64 @@ def update_index(rows: list[dict], index: dict, ts: str) -> dict:
 
 def kalshi_snapshot(ts: str) -> list[dict]:
     rows = []
-    for series in KALSHI_SERIES:
-        cursor = None
-        while True:
-            params = {"series_ticker": series, "status": "open", "limit": 1000}
-            if cursor:
-                params["cursor"] = cursor
-            d = get_json(f"{KALSHI_API}/markets", params)
-            for m in d.get("markets", []):
-                start, how = kalshi_start(m)
-                rows.append({
-                    "ts": ts,
-                    "venue": "kalshi",
-                    "series": series,
-                    "event": m.get("event_ticker"),
-                    "market": m.get("ticker"),
-                    "title": m.get("title"),
-                    "outcome": m.get("yes_sub_title"),
-                    "opponent": m.get("no_sub_title"),
-                    "yes_bid": _f(m.get("yes_bid_dollars")),
-                    "yes_ask": _f(m.get("yes_ask_dollars")),
-                    "yes_bid_size": _f(m.get("yes_bid_size_fp")),
-                    "yes_ask_size": _f(m.get("yes_ask_size_fp")),
-                    "last": _f(m.get("last_price_dollars")),
-                    "volume": _f(m.get("volume_fp")),
-                    "open_interest": _f(m.get("open_interest_fp")),
-                    "start_time": start.isoformat() if start else None,
-                    "start_source": how,
-                    "occurrence": m.get("occurrence_datetime") or m.get("expected_expiration_time"),
-                    "close_time": m.get("close_time"),
-                    "status": m.get("status"),
-                })
-                rows[-1]["open_time"] = m.get("open_time")
-            cursor = d.get("cursor")
-            if not cursor:
-                break
+    try:
+        from lolbot.market_types import plan
+        todo = plan(int(ts[14:16]))
+    except Exception:  # the match markets matter most
+        todo = [(s, False) for s in KALSHI_SERIES]
+    for series, long in todo:
+        try:
+            if series not in KALSHI_SERIES:
+                time.sleep(0.1)
+            rows += _kalshi_series(series, long, ts)
+        except Exception as e:
+            if series in KALSHI_SERIES:
+                raise
+            print(f"{ts} kalshi {series}: ERROR {e}", file=sys.stderr)
     books = kalshi_books([r["market"] for r in rows])
     for r in rows:
         r["depth"] = books[r["market"]]
+    return rows
+
+
+def _kalshi_series(series: str, long: bool, ts: str) -> list[dict]:
+    """Open markets of one series; long = tournament-long (marked as futures, never a match market)."""
+    rows, cursor = [], None
+    while True:
+        params = {"series_ticker": series, "status": "open", "limit": 1000}
+        if cursor:
+            params["cursor"] = cursor
+        d = get_json(f"{KALSHI_API}/markets", params)
+        for m in d.get("markets", []):
+            start, how = kalshi_start(m)
+            rows.append({
+                "ts": ts,
+                "venue": "kalshi",
+                "series": series,
+                "event": m.get("event_ticker"),
+                "market": m.get("ticker"),
+                "title": m.get("title"),
+                "outcome": m.get("yes_sub_title"),
+                "opponent": m.get("no_sub_title"),
+                "yes_bid": _f(m.get("yes_bid_dollars")),
+                "yes_ask": _f(m.get("yes_ask_dollars")),
+                "yes_bid_size": _f(m.get("yes_bid_size_fp")),
+                "yes_ask_size": _f(m.get("yes_ask_size_fp")),
+                "last": _f(m.get("last_price_dollars")),
+                "volume": _f(m.get("volume_fp")),
+                "open_interest": _f(m.get("open_interest_fp")),
+                "start_time": start.isoformat() if start else None,
+                "start_source": how,
+                "occurrence": m.get("occurrence_datetime") or m.get("expected_expiration_time"),
+                "close_time": m.get("close_time"),
+                "status": m.get("status"),
+            })
+            rows[-1]["open_time"] = m.get("open_time")
+            if long:
+                rows[-1]["market_type"] = "futures"
+        cursor = d.get("cursor")
+        if not cursor:
+            break
     return rows
 
 
@@ -236,9 +256,18 @@ def _clob_depth(token_id: str) -> dict | None:
 
 def polymarket_us_snapshot(ts: str, include_props: bool = False) -> list[dict]:
     """Polymarket US (CFTC venue): open LoL events of series 33 and their markets."""
+    try:
+        from lolbot.market_types import polyus_series
+        ids = polyus_series()
+    except Exception:
+        ids = [PMUS_LOL_SERIES_ID]
+    return [r for i in ids for r in _polyus_series(i, ts, include_props)]
+
+
+def _polyus_series(series_id: int, ts: str, include_props: bool) -> list[dict]:
     rows, offset = [], 0
     while True:
-        d = get_json(f"{PMUS_API}/v1/events", {"seriesId": PMUS_LOL_SERIES_ID, "closed": "false",
+        d = get_json(f"{PMUS_API}/v1/events", {"seriesId": series_id, "closed": "false",
                                                "limit": 50, "offset": offset})
         events = d.get("events", []) if isinstance(d, dict) else []
         for e in events:

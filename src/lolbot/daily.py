@@ -194,6 +194,7 @@ def steps(now: datetime) -> list[tuple[str, list[str], bool]]:
           if now.weekday() in (0, 3) and now.month in (12, 1, 2) else []),
         ("team identity", ["lolbot.identity"], False),
         ("Polymarket US history", ["lolbot.polyus", "fetch"], False),
+        ("LoL market types", ["lolbot.market_types"], False),
         # Paper picks run hourly in their own task (lolbot-paper-picks, 5.5-6.5 h window).
         ("settle paper picks", ["lolbot.live", "settle"], False),
         # Condense and gzip finished price files; the summary of the season on Mondays (from January 4, 2027).
@@ -274,6 +275,8 @@ def freshness() -> list[dict]:
         out.append({"check": "inputs of the last 200 predictions", "value": f"{len(odd)} unlike the backtest", "ok": not odd, "level": "warn", "note": "; ".join(odd[:6])})
     except Exception as e:
         out.append({"check": "freeze and input checks", "ok": False, "level": "warn", "note": repr(e)[:200]})
+    from lolbot.market_types import check as market_types
+    out.append(market_types())
     from lolbot.runs import missed
     for task, m in missed(24).items():
         if m["expected"]:

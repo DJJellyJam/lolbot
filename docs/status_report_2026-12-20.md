@@ -1,6 +1,6 @@
 # lolbot: status report
 
-**Date:** 2026-12-24 (eighteenth update). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026.
+**Date:** 2026-12-24 (nineteenth update). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026.
 **Purpose:** estimate win probabilities for professional League of Legends matches and compare them with prices on Kalshi and Polymarket US.
 **Everything is paper only.** No orders have ever been placed, and no order layer exists.
 Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The rules: `docs/strategy_2027.md`.
@@ -16,6 +16,7 @@ Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The
 | 5. Pre-freeze audit | **Done.** 53 numbers and rules checked, 0 mismatches left. Fingerprint and daily warning in place |
 | 6. This report | Done |
 | 7. Schedules | Checked today: LCK Cup, LPL and LCS are **still not posted**. LEC (from January 15) and CBLOL Cup (from January 23) are, and their teams are recognised |
+| 8. Daily market-type check | **Done.** 36 types known on Kalshi. No player kills, deaths or assists market on either venue. Open now: LEC Winter winner and Worlds qualification, logged from today |
 
 **Rehearsal result:** 341 of 348 simulated matches got a probability, all between 7% and 93%, none with a missing value. The alarm skipped 10, all with a team whose roster has left and isn't replaced yet. The yearly rating reset, calibration and blend weights load correctly.
 The 7 without a probability had a team that can't be recognised yet: a new team before its first game, one without a game in 180 days, or a new team on the day OE gives it an ID.

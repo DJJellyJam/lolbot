@@ -24,7 +24,7 @@ STORE = ROOT / "docs" / "freeze_2027.json"
 FREEZE = datetime(2027, 1, 15, tzinfo=timezone.utc)
 CODE = [f"src/lolbot/{n}.py" for n in (
     "bmodel", "live", "features", "extra_features", "lineups", "ratings", "gbm", "evaluate", "series_shape", "data", "lp_bridge", "identity", "matching", "freshguard",
-    "backtest", "polyus", "price_logger", "leaguepedia", "oracles_elixir", "input_check", "h42", "season_report", "daily", "fsio", "freeze")] + ["scripts/run_paper_picks.ps1", "scripts/update_daily.ps1"]
+    "backtest", "polyus", "price_logger", "market_types", "leaguepedia", "oracles_elixir", "input_check", "h42", "season_report", "daily", "fsio", "freeze")] + ["scripts/run_paper_picks.ps1", "scripts/update_daily.ps1"]
 MODEL = ["data/processed/trpr_model.txt", "data/processed/hybrid_tuning.csv"]                          # settings of the reference model
 CALIBRATION = ["data/processed/trprroster_series_preds.parquet"]                                       # the reference's; B's slopes are in bmodel.py
 STRATEGY = ["data/paper/strategy.json", "docs/strategy_2027.md", "data/processed/input_baseline.json"]

@@ -2270,3 +2270,28 @@ baseline 2022–25, 4,528 matches of 2026: a normally present input missing 0.57
 **Audit** (`scripts/audit_strategy.py` -> `docs/freeze_audit_2027.md`): 53 rules and numbers. Mismatches fixed: the Polymarket US API fee wasn't logged although section 1 said so; two old look counts.
 **Fingerprint** (`lolbot.freeze`, `docs/freeze_2027.json`): package versions and hashes of code, model settings, calibration, weights, strategy. The daily update warns after January 15.
 Each daily update also recomputes the ten newest logged predictions, which catches a changed package that a hash wouldn't explain.
+
+**Daily market-type check (2026-12-24, `lolbot.market_types`).** Kalshi defines 36 LoL series; the logger followed three. Most of the others (team kills, towers, first blood, dragons,
+heralds, barons, spreads, scores) were used around Worlds 2026 and have no open market now. Open today: LEC Winter winner (KXLOL) and Worlds qualification (KXLOLQUALIFIERS), 40 markets each, not
+logged until now. No player-kills, deaths or assists type exists on either venue. The logger now takes its list from the daily scan: a known type is logged at the latest an hour after its
+first market opens, a brand-new one at the latest at the next daily update (12 hours).
+
+## Part R (from 2026-12-24): improving the match model, player props
+
+Rules (user): no 2026 results or prices; plan first; tune on 2022-23, confirm once on 2024-25; only information known 24 h before the match; minor leagues reported separately. Pass for R1 and R2:
+minor-league log loss better with the 90% interval (whole match days resampled) below 0, calibration not worse. R3: no loss of accuracy. Nothing goes live before the user has seen the result.
+**Caveat, written before any test:** 2024-25 has been the gate for more than 20 earlier ideas, so a narrow pass there is weak evidence.
+
+### R3 plan: matches Oracle's Elixir never gets (written before running)
+
+- **Cause of the blocks, from the code:** a stand-in game is used only if it started later than 2 days before OE's newest game. A match OE never gets is filled at first and dropped two days
+  later; its teams then stay blocked until the match is 10 days old.
+- **Change:** keep the stand-in row of every game in a covered competition that Leaguepedia has in full (ten players with role and champion, game length) and OE lacks, for the whole season.
+  The guard itself stays: it already counts stand-in games as present.
+- **Accuracy** (model B, as of 24 h before, `scripts/search/asof.py` tables). Affected matches = first games of series where a team has such a game in the 10 days before. On exactly these matches:
+  log loss with the stand-in games in the data minus without them. 2022-23 first, as a check of the code; then 2024-25 once. **Pass:** the 90% interval on 2024-25 doesn't lie above 0 and
+  its upper end is at most +0.005, minor leagues; all other matches change by at most 0.0005.
+- **Is it safe to lift the block?** Also reported: how much worse affected matches are than the same teams' other matches, model with stand-ins. Description, no verdict.
+- **Blocks recovered:** 2026 schedule and game data only, no prices and no results of predictions: share of minor-league matches the guard blocks when OE is complete, with the old and the new rule.
+- **From January:** for each finished match, the time each source first has it, logged by the 10-minute watcher and the daily update.
+

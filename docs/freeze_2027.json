@@ -1,5 +1,5 @@
 {
- "recorded": "2026-12-24T15:39:12Z",
+ "recorded": "2026-12-24T15:46:32Z",
  "state": {
   "python": "3.14.11",
   "packages": {
@@ -27,15 +27,16 @@
    "src/lolbot/freshguard.py": "34063055525b57d5f583f18a9a519965c091630cfc57dc2d9acf6032d50a1a7e",
    "src/lolbot/backtest.py": "a765f01ebe55bbd544fe4e6137c7931d294b3a3781156b72ca6fbf83ee0299c8",
    "src/lolbot/polyus.py": "13d7c786aae7a084926c4765f46d0f8e1248bad11b4b69a0e43829ac298def39",
-   "src/lolbot/price_logger.py": "ff6a1e7ec616ee7b7e74ef63c20d49ea4366ae6438f9858d9e2c350eb018fe01",
+   "src/lolbot/price_logger.py": "ba80f5fa3a38e9e6fe214f99a6a976af02000779856cf765a7374d4dce743651",
+   "src/lolbot/market_types.py": "375cf95026275ab7ba8a3376f55cd09e084ef40bedc9c8f2d0fe881812b420c4",
    "src/lolbot/leaguepedia.py": "58f3ecf521fcc428708474585294a4758127d55d32cef6229972b2903a215cfe",
    "src/lolbot/oracles_elixir.py": "e701da5dbe73228a1af8482b14385baaf37097bfcde62932dc17c7ab04262261",
    "src/lolbot/input_check.py": "8107ed66395a4c3340f9b1954c865b5daf9bf55b61a3b8709666596d4625c4fa",
    "src/lolbot/h42.py": "1d5f022e3d4f5dde3316d3ace5c4278f596295a4cdf67fb240b386c551a0d148",
-   "src/lolbot/season_report.py": "c2916b1683607240b13d5832729b0db6d00d04d6dd89fd660b99b5703ac9e8aa",
-   "src/lolbot/daily.py": "479334d1b647166afae065572a0e2d9a1e75e8cf3dc0a6c1f4a70c97c23b14d2",
+   "src/lolbot/season_report.py": "79990a3e093c57ef4db90751780de6ecafd091c6538657babda5337703fd6a98",
+   "src/lolbot/daily.py": "efef3b15cbf115c5f288978d032a8b69aca5e611225b7ed04a01fe448c2b94c0",
    "src/lolbot/fsio.py": "badab74b9ff6ff407eae53c5a871b6dc953ccfe9d4370502190fc93ebdea2cda",
-   "src/lolbot/freeze.py": "544f7624996ea1cf888698a81afe46ae5478c9f63c0a7c05f6114ff33114e7a2",
+   "src/lolbot/freeze.py": "c6728fb6f13a64baa00294a63a4e9dc772a1adadad2e709971cd9a6c6b41db47",
    "scripts/run_paper_picks.ps1": "e66d6b4c29bfc4ec040bfb4ea9960b779a2087cdef261a551565ad088b65358a",
    "scripts/update_daily.ps1": "3fdecb711417ec2efe8bd39595921a2ded369cd1bf80c43d6c98638c11e8a2a4"
   },
@@ -48,7 +49,7 @@
   },
   "strategy": {
    "data/paper/strategy.json": "d31b8e72cca0555f25da7e709092c1bba1cb424cd254fb9975cc010eefe25947",
-   "docs/strategy_2027.md": "a7a1c292b1e578c906c2403290fda8a54d6debe4c42591b852c05b8a43491246",
+   "docs/strategy_2027.md": "ad8697447cfe05e53c5d2c8155daf38a1d83eda845c9c533ab7d82b106eac154",
    "data/processed/input_baseline.json": "3de907e7d8c8cf51dde3044ab255573fe3bd75735abf65ffd22d02cc3434479f"
   }
  },
@@ -115,6 +116,18 @@
    "at": "2026-12-24T15:39:12Z",
    "why": "first fingerprint, before the freeze (after the rehearsal fixes)",
    "changed": []
+  },
+  {
+   "at": "2026-12-24T15:46:32Z",
+   "why": "daily market-type check; the logger follows every LoL series",
+   "changed": [
+    "src/lolbot/daily.py (code) changed",
+    "src/lolbot/freeze.py (code) changed",
+    "src/lolbot/market_types.py (code) changed",
+    "src/lolbot/price_logger.py (code) changed",
+    "src/lolbot/season_report.py (code) changed",
+    "docs/strategy_2027.md (strategy) changed"
+   ]
   }
  ]
 }

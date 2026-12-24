@@ -20,7 +20,7 @@ import pandas as pd
 
 from lolbot import live as L
 from lolbot.fsio import read_jsonl, write_json
-from lolbot.season_report import VENUE, condense
+from lolbot.season_report import MATCH_KINDS, VENUE, condense
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG = {v: k for k, v in VENUE.items()} | {"kalshi": "kalshi"}  # venue names in the price log
@@ -35,7 +35,7 @@ def latest_rows(prices: Path, now: pd.Timestamp, minutes: int = 25) -> list[dict
     f = prices / f"{now:%Y-%m-%d}.jsonl"
     if not f.exists():
         return []
-    rows = [r for r in read_jsonl(f) if r.get("venue") in ("kalshi", "polymarket_us") and r.get("market_type") != "futures" and r.get("series") in (None, "KXLOLGAME")]
+    rows = [r for r in read_jsonl(f) if r.get("venue") in ("kalshi", "polymarket_us") and (r.get("series") if r["venue"] == "kalshi" else r.get("market_type")) in MATCH_KINDS]
     if not rows:
         return []
     ts = max(r["ts"] for r in rows)

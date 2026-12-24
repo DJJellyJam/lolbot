@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PAPER, PRICES, REPORTS = ROOT / "data" / "paper", ROOT / "data" / "prices", ROOT / "data" / "reports"
 SEASON = pd.Timestamp("2027-01-01", tz="UTC")
 VENUE = {"polymarket_us": "polyus"}
+MATCH_KINDS = ("KXLOLGAME", "esports_match_winner", "moneyline")  # series winner; other types are only logged
 
 
 # ------------------------------------------------------------------ price log
@@ -293,7 +294,7 @@ def listing(q: pd.DataFrame, cons: pd.DataFrame) -> list[str]:
     """Per venue and month: hours before the start a match is listed and first quoted, and who is first (A5)."""
     if q.empty or cons.empty:
         return ["No matches yet."]
-    w = q[(q["kind"] == "KXLOLGAME") | (q["venue"] == "polyus")].groupby("market").agg(
+    w = q[q["kind"].isin(MATCH_KINDS)].groupby("market").agg(
         opened=("opened", "first"), seen=("first_seen", "first"), two=("first_two_sided", "last"))
     c = cons[cons["venue"].isin(["kalshi", "polyus"])].drop_duplicates(["venue", "market"]).merge(w, left_on="market", right_index=True)
     c["pair"] = [tuple(sorted(map(str, k))) for k in zip(c["team_key"], c["opp_key"])]
@@ -325,6 +326,9 @@ def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = Tru
     C = load_paper("considered", "considered_settled", Q, starts)
     L = [f"# lolbot weekly summary, {now:%Y-%m-%d}", "", f"Season to date since {since:%Y-%m-%d}. Paper only. CLV = closing price minus cost with the fee; "
          "90% intervals over match days. Rules and thresholds: docs/strategy_2027.md.", ""]
+    from lolbot.market_types import line, recent
+    if new := recent():
+        L += ["## New market types", "", *[f"- {line(x)}" for x in new], ""]
     fm = REPORTS / "FIRST_MARKET.md"
     if fm.exists():
         L += [fm.read_text(encoding="utf-8").replace("# First", "## First", 1)]
@@ -381,7 +385,7 @@ def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = Tru
         L.append("No picks yet.")
     L += ["", "## Capacity per market: dollars on offer within 1¢ of the best price", ""]
     if len(q):
-        w = q[(q["kind"] == "KXLOLGAME") | (q["venue"] == "polyus")].copy()
+        w = q[q["kind"].isin(MATCH_KINDS)].copy()
         w["h"] = (w["start"] - w["ts"]).dt.total_seconds() / 3600
         w = w[w["h"] >= 0.5]
         if len(C):

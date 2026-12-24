@@ -113,6 +113,8 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
   2¢ above it, before fees). The two groups, `kalshi_live` true and false, are **reported separately all season**.
 - **Inputs are logged** for every pick, shadow pick and 6-hour row (`data/paper/inputs.jsonl`), with the trained model behind them (`data/paper/models/`);
   `python -m lolbot.input_check reproduce` recomputes the logged probabilities.
+- **New market types** (since 2026-12-24, `lolbot.market_types`): each daily update lists every LoL market type on Kalshi and Polymarket US and reports new ones. Their prices
+  and order books are logged (tournament-long markets once an hour). No model and no picks for them.
 - The twice-daily update runs at 07:30 and 19:30 local time.
 - `lolbot-update-watch` (every 10 minutes) runs a failed, killed or missed daily update again, and a short update when
   Leaguepedia shows a finished match the data lacks.

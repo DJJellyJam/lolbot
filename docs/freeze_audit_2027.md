@@ -1,6 +1,6 @@
 # Pre-freeze audit: strategy document against the live code
 
-Made by `scripts/audit_strategy.py` on 2026-12-24 15:39 UTC. 53 rules and numbers, **0 mismatches**.
+Made by `scripts/audit_strategy.py` on 2026-12-24 15:46 UTC. 53 rules and numbers, **0 mismatches**.
 
 | Section | Rule | Document | Live code | Where | Same |
 |---|---|---|---|---|---|
