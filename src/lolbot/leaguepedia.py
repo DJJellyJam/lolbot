@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from lolbot.fsio import write_parquet
+from lolbot.fsio import write_json, write_parquet
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "data" / "leaguepedia"
@@ -41,6 +41,8 @@ PACE_LOGGED_IN = 2.0
 SECRETS = Path(os.environ.get("LOLBOT_SECRETS", Path.home() / ".lolbot"))
 TURNS = ROOT / "data" / "status"
 BACKGROUND = False       # set by long unattended downloads: they give way to every other program
+DEADLINE = None          # time.monotonic() value: a request that would have to wait past it fails instead (recent_schedule)
+RECENT_BUDGET_S = 150    # the paper-picks task is stopped after 9 minutes; its schedule refresh must leave time for the picks
 YIELD_S = 90.0           # a background request waits until the scheduled tasks have been silent this long
 _last = [0.0]
 _session: dict = {}
@@ -72,6 +74,21 @@ def take_turn() -> None:
             pass
 
 
+def _pause(seconds: float) -> None:
+    if DEADLINE is not None and time.monotonic() + seconds > DEADLINE:
+        raise RuntimeError("Leaguepedia didn't answer in the time allowed")
+    time.sleep(seconds)
+
+
+def _timeout() -> float:
+    if DEADLINE is None:
+        return 60
+    left = DEADLINE - time.monotonic()
+    if left <= 0:
+        raise RuntimeError("Leaguepedia didn't answer in the time allowed")
+    return min(60, max(left, 1))
+
+
 def _credentials() -> tuple[str, str] | None:
     u, p = os.environ.get("LOLBOT_LP_USER"), os.environ.get("LOLBOT_LP_PASSWORD")
     if u and p:
@@ -94,11 +111,11 @@ def _opener():
     if cred:
         try:
             q = {"action": "query", "meta": "tokens", "type": "login", "format": "json"}
-            with op.open(urllib.request.Request(API + "?" + urllib.parse.urlencode(q), headers=UA), timeout=60) as r:
+            with op.open(urllib.request.Request(API + "?" + urllib.parse.urlencode(q), headers=UA), timeout=_timeout()) as r:
                 tok = json.load(r)["query"]["tokens"]["logintoken"]
             body = urllib.parse.urlencode({"action": "login", "lgname": cred[0], "lgpassword": cred[1],
                                            "lgtoken": tok, "format": "json"}).encode()
-            with op.open(urllib.request.Request(API, data=body, headers=UA), timeout=60) as r:
+            with op.open(urllib.request.Request(API, data=body, headers=UA), timeout=_timeout()) as r:
                 res = json.load(r).get("login", {})
             if res.get("result") == "Success":
                 _session.update(pace=PACE_LOGGED_IN, user=res.get("lgusername"))
@@ -129,13 +146,13 @@ def cargo(tables: str, fields: str, where: str = "", order_by: str = "", join_on
         for attempt in range(5):
             take_turn()
             try:
-                with op.open(urllib.request.Request(url, headers=UA), timeout=60) as r:
+                with op.open(urllib.request.Request(url, headers=UA), timeout=_timeout()) as r:
                     d = json.load(r)
                 break
             except (urllib.error.URLError, TimeoutError, ValueError) as e:
                 if attempt == 4:
                     raise RuntimeError(f"Leaguepedia request failed: {e}")
-                time.sleep(15 * (attempt + 1))
+                _pause(15 * (attempt + 1))
         if "error" in d:
             if "ratelimit" in json.dumps(d["error"]).lower():
                 limited += 1
@@ -145,7 +162,7 @@ def cargo(tables: str, fields: str, where: str = "", order_by: str = "", join_on
                 _session["pace"] = min(PACE, _session.get("pace", PACE) * 1.5)
                 print(f"  rate limited at offset {offset}; waiting {backoff:.0f}s, "
                       f"then {_session['pace']:.1f}s between requests", flush=True)
-                time.sleep(backoff)
+                _pause(backoff)
                 backoff = min(backoff * 2, 1800)
                 continue
             raise RuntimeError(f"Leaguepedia error: {d['error']}")
@@ -177,7 +194,65 @@ def schedule(since: str, until: str | None = None) -> pd.DataFrame:
                  where=w, order_by="DateTime_UTC")
     df = pd.DataFrame(rows).rename(columns={"DateTime UTC": "start", "OverviewPage": "tournament"})
     df = df.drop(columns=[c for c in df.columns if c.endswith("__precision")])
-    df["start"] = pd.to_datetime(df["start"], utc=True, errors="coerce")
+    if "start" in df:
+        df["start"] = pd.to_datetime(df["start"], utc=True, errors="coerce")
+    return df
+
+
+SCHED_COLS = ("Team1", "Team2", "start", "BestOf", "tournament", "Winner", "Team1Score", "Team2Score", "MatchId", "FF", "IsNullified")
+
+
+def schedule_faults(df: pd.DataFrame, old: pd.DataFrame | None, since: pd.Timestamp, until: pd.Timestamp) -> str | None:
+    """Why a new schedule can't be trusted: a column is gone, times can't be read, or many matches of the last one have disappeared."""
+    gone = [c for c in SCHED_COLS if c not in df]
+    if gone:
+        return f"columns missing: {gone}"
+    if not len(df):
+        return "no matches" if old is not None and len(old) else None
+    if df["start"].isna().mean() > .05 or df["Team1"].isna().mean() > .5 or df["MatchId"].isna().mean() > .05:
+        return "start times, teams or match ids can't be read"
+    if old is not None and len(old) and "MatchId" in old:
+        o = set(old.loc[(old["start"] >= since + pd.Timedelta(days=1)) & (old["start"] < until - pd.Timedelta(days=1)), "MatchId"].dropna())
+        lost = o - set(df["MatchId"])
+        if len(lost) > max(5, .2 * len(o)):
+            return f"{len(lost)} of {len(o)} matches of the last schedule are gone"
+    return None
+
+
+def stamp_file(out: Path | None = None) -> Path:
+    return (out or OUT) / "schedule_recent.json"
+
+
+def recent_schedule(now: pd.Timestamp | None = None, budget_s: float = RECENT_BUDGET_S) -> pd.DataFrame:
+    """Schedule of the last 10 and next 4 days -> schedule_recent.parquet, then the time of this successful refresh ->
+    schedule_recent.json (the picks need it: live.load_schedule). Raises without touching either when the answer is missing or incomplete;
+    an answer that lost many matches is accepted when a second request says the same."""
+    global DEADLINE
+    now = now if now is not None else pd.Timestamp.now(tz="UTC")
+    since, until = (now - pd.Timedelta(days=10)).floor("D"), (now + pd.Timedelta(days=4)).floor("D")
+    f = OUT / "schedule_recent.parquet"
+    try:
+        old = pd.read_parquet(f) if f.exists() else None
+    except Exception:  # unreadable: replaced below
+        old = None
+    ask = lambda: schedule(since.strftime("%Y-%m-%d"), until.strftime("%Y-%m-%d"))
+    DEADLINE = time.monotonic() + budget_s
+    try:
+        df = ask()
+        bad = schedule_faults(df, old, since, until)
+        if bad and "are gone" in bad:
+            again = ask()
+            if set(again["MatchId"]) == set(df["MatchId"]):
+                print(f"  schedule: {bad}; a second answer says the same, accepted", flush=True)
+                bad = None
+            df = again
+            bad = bad and schedule_faults(df, old, since, until)
+        if bad:
+            raise RuntimeError(f"schedule answer not usable: {bad}")
+    finally:
+        DEADLINE = None
+    write_parquet(df, f)
+    write_json({"refreshed": now.isoformat(timespec="seconds"), "matches": len(df)}, stamp_file())
     return df
 
 
@@ -226,9 +301,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
     if a.what == "recent":  # last 10 days of results (as far back as the daily scoreboards) + next days
-        now = pd.Timestamp.now(tz="UTC")
-        df = schedule((now - pd.Timedelta(days=10)).strftime("%Y-%m-%d"), (now + pd.Timedelta(days=4)).strftime("%Y-%m-%d"))
-        write_parquet(df, OUT / "schedule_recent.parquet")
+        df = recent_schedule()
         print(f"recent schedule: {len(df):,} matches, {df['Winner'].notna().sum() if len(df) else 0} with results")
         return 0
     if a.what == "coaches":

@@ -207,8 +207,8 @@ def member_probs(member: str, train: pd.DataFrame, up: pd.DataFrame, threads: in
     return .5 * (p + 1 - q)
 
 
-def from_kept(kept: dict, x: pd.DataFrame, best_of: int) -> np.ndarray:
-    """Series probability from stored inputs (input_check.inputs) and a stored model: the same numbers as `predict`."""
+def game_from_kept(kept: dict, x: pd.DataFrame) -> np.ndarray:
+    """Chance of the blue side per game from stored inputs (input_check.inputs) and a stored model."""
     diff, z = np.array([c.startswith("diff_") for c in FEATURES]), []
     for m in MEMBERS:
         k, X = kept[m], x.assign(diff_rating=x[f"rating_{m}"])[FEATURES].to_numpy(float)
@@ -219,7 +219,22 @@ def from_kept(kept: dict, x: pd.DataFrame, best_of: int) -> np.ndarray:
         else:
             f = lambda A, k=k: 1 / (1 + np.exp(-(np.clip(np.nan_to_num((A - np.array(k["mu"])) / np.array(k["sd"])), -6, 6) @ np.array(k["coef"]) + k["intercept"])))
         z.append(_logit(.5 * (f(X) + 1 - f(Xs))))
-    g = 1 / (1 + np.exp(-np.mean(z, 0)))
+    return 1 / (1 + np.exp(-np.mean(z, 0)))
+
+
+def predict_kept(up: pd.DataFrame, x: pd.DataFrame, kept: dict) -> pd.DataFrame:
+    """`predict` for other line-ups with the model already trained in this run (x: input_check.inputs(up))."""
+    out = up[["series_id", "team_a", "team_b", "start", "best_of", "league", "lineup_a", "lineup_b"]].copy()
+    out["p_game_a"] = game_from_kept(kept, x)
+    raw = series_prob(out["p_game_a"].to_numpy(), out["best_of"].to_numpy())
+    s = np.array([kept["slopes"].get(str(b), 1.0) for b in out["best_of"]])
+    out["p_series_a"] = np.where(np.isnan(raw), np.nan, 1 / (1 + np.exp(-s * _logit(raw))))
+    return out
+
+
+def from_kept(kept: dict, x: pd.DataFrame, best_of: int) -> np.ndarray:
+    """Series probability from stored inputs and a stored model: the same numbers as `predict`."""
+    g = game_from_kept(kept, x)
     raw = series_prob(g, np.full(len(g), best_of))
     return 1 / (1 + np.exp(-kept["slopes"].get(str(best_of), 1.0) * _logit(raw)))
 

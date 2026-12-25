@@ -224,7 +224,7 @@ def recompute(row: dict, paper: Path) -> float:
     """The series probability of team_a from a stored row and its stored model."""
     kept = json.loads(gzip.decompress((paper / "models" / f"{row['model_id']}.json.gz").read_bytes()))
     x = pd.DataFrame([row["inputs"]]).astype(float)
-    if row["model"] == "bavg":
+    if row["model"] in ("bavg", "bavg+lineup"):
         from lolbot import bmodel
         return float(bmodel.from_kept(kept, x, row["best_of"])[0])
     from lolbot.live import from_kept

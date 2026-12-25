@@ -56,10 +56,25 @@ KEEP_STAND_INS: str | None = None
 JOIN_NAMES = True  # since 2026-12-24, approved by the user: one key for a team OE listed by name before it had an ID (lolbot.team_ids)
 
 
+# Days before OE's newest game that a league OE has fallen behind on may still use stand-in games: each league's cut is then 2 days before OE's newest
+# game OF THAT LEAGUE, never further back than this. None = one cut for all leagues. On since 2026-12-24 (user's condition met: research log, part S).
+LEAGUE_CUT_DAYS: float | None = 14
+
+
 def stand_in_cut(last_oe: pd.Timestamp) -> pd.Timestamp:
     """Stand-in games are used from here on."""
     c = last_oe - pd.Timedelta(days=2)
     return min(c, pd.Timestamp(KEEP_STAND_INS, tz="UTC")) if KEEP_STAND_INS else c
+
+
+def league_cuts(leagues, last_oe_league: pd.Series, last_oe: pd.Timestamp) -> pd.Series:
+    """The cut of each entry of `leagues` (a Series of OE league names)."""
+    c, two = stand_in_cut(last_oe), pd.Timedelta(days=2)
+    if not LEAGUE_CUT_DAYS:
+        return pd.Series(c, index=leagues.index)
+    floor = last_oe - pd.Timedelta(days=LEAGUE_CUT_DAYS)
+    own = pd.to_datetime(leagues.map(last_oe_league), utc=True) - two
+    return own.fillna(floor).clip(lower=min(floor, c), upper=c)
 
 
 def in_both(bridge: pd.DataFrame, oe: pd.DataFrame) -> set[str]:
@@ -101,8 +116,9 @@ def load_raw(paths: list[Path] | None = None, include_bridge: bool = True) -> pd
     if include_bridge and BRIDGE.exists():
         br = pd.read_parquet(BRIDGE)
         if len(br):
-            last_oe = pd.to_datetime(pd.concat([f["date"] for f in frames]), errors="coerce", utc=True).max()
-            br = br[pd.to_datetime(br["date"], utc=True) > stand_in_cut(last_oe)]
+            seen = pd.concat([f[["league", "date"]] for f in frames])
+            seen = pd.to_datetime(seen["date"], errors="coerce", utc=True).groupby(seen["league"]).max()
+            br = br[pd.to_datetime(br["date"], utc=True) > league_cuts(br["league"], seen, seen.max())]
             br = br[~br["gameid"].isin(set(pd.concat([f["gameid"].astype(str) for f in frames])))]
             if len(br):
                 t0 = pd.to_datetime(br["date"], utc=True).min() - pd.Timedelta(days=1)

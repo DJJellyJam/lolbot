@@ -47,6 +47,20 @@ class H42(unittest.TestCase):
         self.assertAlmostEqual(h42.evaluate(p, 0.94)["share_50usd"], 0.6)
 
 
+class SecondLook(unittest.TestCase):
+    """The price about 2 minutes after the pick is the main result (the user, 2026-12-24)."""
+
+    def test_the_later_price_replaces_the_signal_price(self):
+        d = pd.DataFrame([dict(venue="polyus", market=m, team="A", ts=T0, cost=.42, price=.40, usd_0c=5., usd_1c=90., usd_2c=95., ladder=[[.40, 9]]) for m in "abc"])
+        ok = dict(venue="polyus", market="a", team="A", ts=T0.isoformat(timespec="seconds"), status="ok", price_2m=.45, cost_2m=.47, usd_0c_2m=1., usd_1c_2m=20., usd_2c_2m=30., ladder_2m=[[.45, 44]], delay_s=121)
+        x = R.with_fills(d, [ok, {**ok, "market": "b", "status": "no offer", "price_2m": None, "cost_2m": None}])
+        self.assertEqual(x["fill"].tolist(), ["ok", "no offer", "not read"])
+        m = R.at_fill(x)
+        self.assertEqual((len(m), m["cost"].iloc[0], m["price"].iloc[0], m["usd_1c"].iloc[0], m["ladder"].iloc[0]), (1, .47, .45, 20., [[.45, 44]]))
+        self.assertEqual(m["cost_signal"].iloc[0], .42)
+        self.assertEqual(len(d.columns), 10)  # the signal rows are left as they were
+
+
 class Files(unittest.TestCase):
     def test_compress_keeps_every_byte(self):
         with tempfile.TemporaryDirectory() as t:

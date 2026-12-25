@@ -9,12 +9,14 @@ from lolbot.gbm import feature_frame
 box, st, now = Path(sys.argv[1]), int(sys.argv[2]), pd.Timestamp(sys.argv[3], tz="UTC")
 assert L.ROOT.resolve() == box.resolve(), "not running on the sandbox"
 S, bad = box / f"state{st}", 0
-from lolbot import extra_features
+from lolbot import extra_features, lineup_guess
+if (S / "appear.pkl").exists():
+    lineup_guess.PROC = S
 L.PROC, bmodel.PROC, extra_features.PROC = S, S, S  # this state's tables; files the state doesn't hold come from the sandbox
 for n in ("trpr_model.txt", "trprroster_series_preds.parquet", "hybrid_tuning.csv"):
     if (box / "data/processed" / n).exists() and not (S / n).exists():
         (S / n).write_bytes((box / "data/processed" / n).read_bytes())
-for n in ("schedule_recent.parquet", "bridge_maps.json", "team_aliases.json"):
+for n in ("schedule_recent.parquet", "schedule_recent.json", "bridge_maps.json", "team_aliases.json"):
     (box / "data/leaguepedia" / n).write_bytes((S / n).read_bytes())
 m = pd.read_parquet(box / "matches.parquet")
 paper = box / f"paper{st}"
@@ -60,7 +62,7 @@ seen, orig = {}, L.features_for
 
 
 def spy(*a, **k):
-    seen[k.get("model", "trpr")] = f = orig(*a, **k)
+    seen["lineup" if k.get("guess") else k.get("model", "trpr")] = f = orig(*a, **k)
     return f
 
 
@@ -75,6 +77,8 @@ txt = buf.getvalue()
 (S / "alarms.jsonl").write_bytes(af.read_bytes() if af.exists() else b"")
 print("   |", "\n   | ".join(x for x in txt.splitlines() if x.startswith(("open match", "starting", "unmapped", "mapping", "freshness", "busy", "reference", "logged", "WARNING", "input"))))
 check("reference model ran", "ERROR" not in txt)
+if json.loads((paper / "strategy.json").read_text(encoding="utf-8")).get("lineup_shadow"):
+    check("line-up shadow ran", "lineup" in seen and "line-ups differ" in txt, next((x for x in txt.splitlines() if x.startswith("lineup shadow")), ""))
 F = seen["bavg"]
 names = pd.read_parquet(S / "team_games.parquet", columns=["team_key", "teamname"]).drop_duplicates("team_key", keep="last").set_index("team_key")["teamname"]
 print(f"  matches ahead {len(up)}, predicted {len(F)}")
@@ -118,6 +122,7 @@ check("no pick with an input alarm", not (res["pick"] & res["input_alarm"]).any(
 one = res[res["venue"] == "kalshi"].drop_duplicates("event")
 ex = one[~one["p_model"].between(.04, .96)]
 rf = [json.loads(x) for x in (paper / "reference_considered.jsonl").read_text(encoding="utf-8").splitlines()] if (paper / "reference_considered.jsonl").exists() else []
+check("every guard could run", not res["guard_failed"].any() and "PROBLEM" not in txt and "ERROR: paper" not in txt)
 check("no missing probability", len(res) and res["p_model"].notna().all())
 print(f"  model probability: {one['p_model'].min():.3f} to {one['p_model'].max():.3f}; beyond 4-96%: {[(r.team, r.vs, r.p_model) for r in ex.itertuples()]}")
 newt = one[one["team"].isin({"OpTic Gaming", "Trace Esports", "Xi Lai Gaming"}) | one["vs"].isin({"OpTic Gaming", "Trace Esports", "Xi Lai Gaming"})]

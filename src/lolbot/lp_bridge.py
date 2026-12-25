@@ -382,8 +382,10 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
         mf.write_text(json.dumps(maps), encoding="utf-8")
     maps = {**maps, "league": league_map(maps)}
     lg = lp_games()
-    from lolbot.data import KEEP_STAND_INS, stand_in_cut
-    first = min(after, stand_in_cut(og["date"].max())) if KEEP_STAND_INS and until is None else after
+    from lolbot import data as D
+    wide = bool(D.KEEP_STAND_INS or D.LEAGUE_CUT_DAYS) and until is None
+    last = og.groupby("league")["date"].max()
+    first = min(after, D.stand_in_cut(last.max()), last.max() - pd.Timedelta(days=D.LEAGUE_CUT_DAYS or 0)) if wide else after
     lg = lg[lg["DateTime_UTC"] >= first]
     # Only competitions OE covers (their tournament token was matched to an OE league);
     # Leaguepedia also lists events OE never has (national-team cups, lower divisions, shows).
@@ -392,12 +394,15 @@ def rows(after: pd.Timestamp | None = None, maps_before: str | None = None,
         print(f"bridge: skipping {(~cover).sum()} games from competitions OE does not cover: "
               f"{sorted(lg.loc[~cover, 'OverviewPage'].str.split('/').str[0].unique())[:8]}")
     lg = lg[cover]
+    if wide:
+        lg = lg[lg["DateTime_UTC"] >= D.league_cuts(lg["OverviewPage"].map(_league_token).map(maps["league"]), last, last.max()).clip(upper=after)]
     if until is not None:
         lg = lg[lg["DateTime_UTC"] < until]
     in_oe = set(match_games(lg, og[og["date"] >= first - pd.Timedelta(hours=MATCH_HOURS)])["GameId"]) if exclude_oe else set()
     lg = lg[~lg["GameId"].isin(in_oe)]
     if first < after:  # an old game is more often in OE in another form than one of the last two days
-        lg = lg[~same_match(lg, og, maps["team"]).to_numpy()]
+        old = True if D.KEEP_STAND_INS else (lg["DateTime_UTC"] < after).to_numpy()
+        lg = lg[~(same_match(lg, og, maps["team"]).to_numpy() & old)]
     lp_p = pd.read_parquet(LP / "sb_players.parquet")
     lp_p = lp_p[lp_p["GameId"].isin(lg["GameId"])]
     maps = name_fallbacks(maps, lg, lp_p, og, after)

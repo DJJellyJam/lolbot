@@ -14,9 +14,12 @@ New-Item -ItemType Directory -Force "$root\logs" | Out-Null
 # cmd redirection keeps the log UTF-8 (PowerShell 5.1's >> writes UTF-16).
 function Invoke-Logged([string]$args_) { cmd /c "`"$py`" -W ignore -m $args_ >> `"$log`" 2>&1"; return $LASTEXITCODE }
 cmd /c "echo === %DATE% %TIME% local === >> `"$log`""
-$sched = "$root\data\leaguepedia\schedule_recent.parquet"
-if (-not (Test-Path $sched) -or ((Get-Date) - (Get-Item $sched).LastWriteTime).TotalMinutes -gt 50) {
-    $null = Invoke-Logged "lolbot.leaguepedia recent"
+# schedule_recent.json holds the time of the last SUCCESSFUL refresh. A failed refresh is tried again by every run; the picks
+# themselves check that time (live.load_schedule): older than 3 hours or missing = matches are logged, no picks, and ERRORS.txt says why.
+$stamp = "$root\data\leaguepedia\schedule_recent.json"
+if (-not (Test-Path $stamp) -or ((Get-Date) - (Get-Item $stamp).LastWriteTime).TotalMinutes -gt 50) {
+    $c = Invoke-Logged "lolbot.leaguepedia recent"
+    if ($c -ne 0) { cmd /c "echo schedule refresh FAILED with exit code $c >> `"$log`"" }
 }
 $code = Invoke-Logged "lolbot.live picks --min-lead 0.5 --max-lead 48"
 if ((Get-Date).Minute -lt 10) { $null = Invoke-Logged "lolbot.live settle" }

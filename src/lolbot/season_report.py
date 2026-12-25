@@ -174,7 +174,32 @@ def load_paper(name: str, out: str, q: Quotes, starts: dict | None = None) -> pd
     d["close_bid"], d["close_mid"] = cb, cm
     if "ladder" not in d:
         d["ladder"] = None
+    if name in FILL_LOGS:
+        d = with_fills(d, read_jsonl(PAPER / f"{name}_fills.jsonl"))
     return d
+
+
+FILL_LOGS = ("picks", "shadow_picks", "reference_picks", "lineup_picks")
+AT_FILL = {"price": "price_2m", "cost": "cost_2m", "ladder": "ladder_2m", "usd_0c": "usd_0c_2m", "usd_1c": "usd_1c_2m", "usd_2c": "usd_2c_2m"}
+
+
+def with_fills(d: pd.DataFrame, fills: list[dict]) -> pd.DataFrame:
+    """Adds the second look at the order book about 2 minutes after each pick (live.fill_check)."""
+    f = {(x["venue"], x["market"], x["team"], x["ts"]): x for x in fills}
+    ts = pd.to_datetime(d["ts"], utc=True, format="ISO8601")
+    x = [f.get((v, m, t, s.isoformat(timespec="seconds")), {"status": "not read"}) for v, m, t, s in zip(d["venue"], d["market"], d["team"], ts)]
+    return d.assign(fill=[y["status"] for y in x], **{c: pd.Series([y.get(c) for y in x], index=d.index) for c in (*AT_FILL.values(), "delay_s", "usd_signal_1c_2m")})
+
+
+def at_fill(d: pd.DataFrame) -> pd.DataFrame:
+    """Main result of the season: the picks that could be bought about 2 minutes later, at that price. The signal price moves to *_signal."""
+    if not len(d) or "fill" not in d:
+        return d
+    d = d[d["fill"] == "ok"]
+    out = d.rename(columns={k: f"{k}_signal" for k in AT_FILL if k in d}).rename(columns={v: k for k, v in AT_FILL.items()})
+    for c in ("price", "cost", "usd_0c", "usd_1c", "usd_2c"):
+        out[c] = pd.to_numeric(out[c])
+    return out
 
 
 def real_starts(since: pd.Timestamp) -> dict:
@@ -255,7 +280,7 @@ def series_stats(d: pd.DataFrame) -> dict | None:
 
 def paired(C: pd.DataFrame, R: pd.DataFrame, P: pd.DataFrame, RP: pd.DataFrame, names=("primary", "reference")) -> list[str]:
     """The two models on the same matches and markets (part N): which one is better, model alone and blended with the price."""
-    out = ["| Venue | Leagues | Series | Primary / reference: model log loss | Primary better by | Blend log loss | Primary's blend better by |", "|---|---|---|---|---|---|---|"]
+    out = [f"| Venue | Leagues | Series | {names[0].capitalize()} / {names[1]}: model log loss | Primary better by | Blend log loss | Primary's blend better by |", "|---|---|---|---|---|---|---|"]
     ll = lambda p, y: -(y * np.log(np.clip(p, .01, .99)) + (1 - y) * np.log(np.clip(1 - p, .01, .99)))
     if len(C) and len(R):
         j = C.merge(R[["venue", "market", "team", "p_model", "p_blend"]], on=["venue", "market", "team"], suffixes=("", "_r"))
@@ -272,7 +297,7 @@ def paired(C: pd.DataFrame, R: pd.DataFrame, P: pd.DataFrame, RP: pd.DataFrame, 
     k = lambda d: set(zip(d["venue"], d["event"], d["team"])) if len(d) else set()
     a, b = k(P), k(RP)
     for v in ("kalshi", "polyus"):
-        for n, d, other in (("primary", P, b), ("reference", RP, a)):
+        for n, d, other in ((names[0], P, b), (names[1], RP, a)):
             d = d[d["venue"] == v] if len(d) else d
             both = np.array([x in other for x in zip(d["venue"], d["event"], d["team"])], bool) if len(d) else None
             out.append(bets_line(f"{v}, {n}: all picks", d))
@@ -285,7 +310,8 @@ def fixed_6h(cons: pd.DataFrame, min_edge: float = 0.06) -> pd.DataFrame:
     """Part K shadow (b): the same rule at one fixed time, about 6 h before the start."""
     if cons.empty:
         return cons
-    g = ~cons[["opener", "reg_bo5", "busy_team", "stale_team", "bo2", "major", "unconfirmed"]].astype(bool).any(axis=1)
+    new = [c for c in ("bo_unknown", "started", "guard_failed") if c in cons]  # guards added on 2026-12-24
+    g = ~cons[["opener", "reg_bo5", "busy_team", "stale_team", "bo2", "major", "unconfirmed", *new]].fillna(False).astype(bool).any(axis=1)
     d = cons[g & (cons["edge"] >= min_edge) & cons["yes_cost"].between(0.02, 0.98) & cons["venue"].isin(["kalshi", "polyus"])]
     return d.sort_values("edge", ascending=False).drop_duplicates(["venue", "event"])
 
@@ -321,8 +347,8 @@ def listing(q: pd.DataFrame, cons: pd.DataFrame) -> list[str]:
 def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = True) -> tuple[str, dict]:
     q = quotes(since, now)
     Q, starts = Quotes(q), real_starts(since)
-    P = load_paper("picks", "settled", Q, starts)
-    S = load_paper("shadow_picks", "shadow_settled", Q, starts)
+    P0, S0 = load_paper("picks", "settled", Q, starts), load_paper("shadow_picks", "shadow_settled", Q, starts)  # at the signal price
+    P, S = at_fill(P0), at_fill(S0)  # main result: at the price about 2 minutes later
     C = load_paper("considered", "considered_settled", Q, starts)
     L = [f"# lolbot weekly summary, {now:%Y-%m-%d}", "", f"Season to date since {since:%Y-%m-%d}. Paper only. CLV = closing price minus cost with the fee; "
          "90% intervals over match days. Rules and thresholds: docs/strategy_2027.md.", ""]
@@ -333,7 +359,8 @@ def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = Tru
     if fm.exists():
         L += [fm.read_text(encoding="utf-8").replace("# First", "## First", 1)]
     head = ["| Group | Bets | CLV vs mid | CLV vs bid | ROI, flat | Median $ within 1¢ | $50 or more |", "|---|---|---|---|---|---|---|"]
-    L += ["## Primary picks", "", *head]
+    L += ["## Primary picks", "", "**Main result: the price read from the order book about 2 minutes after the pick**, as in the backtest. The signal price is shown "
+          "beside it. Picks without an offer at that moment, or whose book couldn't be read, count only in the signal rows.", "", *head]
     live = {True: "Kalshi quoting", False: "Kalshi not quoting (early)", None: "Kalshi unknown"}
     for v in ("kalshi", "polyus"):
         d = P[P["venue"] == v] if len(P) else P
@@ -341,6 +368,13 @@ def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = Tru
         if v == "polyus" and len(d):
             g = d["kalshi_live"].map(lambda x: None if pd.isna(x) else bool(x))
             L += [bets_line("– " + n, d[g.map(lambda x, k=k: x is k)]) for k, n in live.items()]
+    for v in ("kalshi", "polyus"):
+        d = P0[P0["venue"] == v] if len(P0) else P0
+        L.append(bets_line(f"{v}, at the signal price", d))
+    if len(P0):
+        w = P0["fill"].value_counts().to_dict()
+        L += ["", f"Second look at {len(P0)} picks: {w.get('ok', 0)} bought, {w.get('no offer', 0)} without an offer, {w.get('not read', 0)} not read. "
+              + (f"Median delay {P['delay_s'].median():.0f} s, price {100 * (P['price'] - P['price_signal']).mean():+.1f}¢ from the signal on average (the backtest assumes +1¢)." if len(P) else "")]
     L += ["", "## Shadows (never picks)", "", *head]
     if len(S):
         for (b, op), d in S.groupby(["book", "opener"]):
@@ -362,11 +396,14 @@ def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = Tru
             nm = f"| {v} | {'major' if maj else 'minor'}{', openers' if op else ''} | {s['n']} "
             L.append(nm + "| too few | | | | |" if "market" not in s else nm + f"| {s['market']:.4f} / {s['model']:.4f} / {s['blend']:.4f} | "
                      f"{s['gain_blend'][0]:+.4f} [{s['gain_blend'][1]:+.4f}, {s['gain_blend'][2]:+.4f}] | " + " | ".join(f"{a:.2f} ± {1.645 * b:.2f}" for a, b in (s["slope_model"], s["slope_blend"], s["weight_model"])) + " |")
-    RP, RC = load_paper("reference_picks", "reference_settled", Q, starts), load_paper("reference_considered", "reference_considered_settled", Q, starts)
+    RP, RC = at_fill(load_paper("reference_picks", "reference_settled", Q, starts)), load_paper("reference_considered", "reference_considered_settled", Q, starts)
     if len(RC) or len(RP):
         L += ["", "## Primary model against the reference model (same matches; openers left out)", "", *paired(C, RC, P, RP)]
+    LQ, LC = at_fill(load_paper("lineup_picks", "lineup_settled", Q, starts)), load_paper("lineup_considered", "lineup_considered_settled", Q, starts)
+    if len(LC) or len(LQ):
+        L += ["", "## Primary model against the line-up shadow (likeliest line-ups instead of last line-up plus moves; never a bet)", "", *paired(C, LC, P, LQ, ("primary", "lineup shadow"))]
     L += ["", "## Could the picks have been filled?", ""]
-    B = pd.concat([x for x in (P, S.assign(venue="polyus, shadow") if len(S) else S) if len(x)], ignore_index=True) if len(P) or len(S) else P
+    B = pd.concat([x for x in (P0, S0.assign(venue="polyus, shadow") if len(S0) else S0) if len(x)], ignore_index=True) if len(P0) or len(S0) else P0
     if len(B):
         L += ["| Venue | Picks | Book read | $ at the price (median) | within 1¢ | within 2¢ | 10 min later still within 1¢ | $ within 1¢ of that offer |", "|---|---|---|---|---|---|---|---|"]
         for v, d in B.groupby("venue"):
@@ -408,7 +445,7 @@ def report(now: pd.Timestamp, since: pd.Timestamp = SEASON, read_h42: bool = Tru
     if read_h42:
         L += h42.read(P, PAPER / "h42_reads.json", now)
     L += ["", "The group figures above are descriptive. H42 is decided only by the two reads."]
-    return "\n".join(L) + "\n", {"P": P, "S": S, "C": C, "stats": st, "six": six}
+    return "\n".join(L) + "\n", {"P": P, "S": S, "P0": P0, "S0": S0, "C": C, "stats": st, "six": six}
 
 
 def main(argv=None) -> int:

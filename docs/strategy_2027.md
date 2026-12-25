@@ -54,7 +54,9 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
 - The two venues are separate tracks. A series can be picked on both; each is scored on its
   own. A "best of both" view is computed afterwards for research, not as a rule.
 
-## 2. Guards (a match is logged but not picked when any applies)
+##    Stand-in rows from Leaguepedia fill what OE doesn't have yet: for each league from 2 days before OE's newest game of that league, at most 14 days back (2026-12-24; before, one date for all leagues,
+   so a half-filled new OE file hid the other leagues' games).
+2. Guards (a match is logged but not picked when any applies)
 
 1. **Freshness, per team** (part L): either team has a finished match on the Leaguepedia schedule (last 10
    days) that is missing, or only partly present, in the model's data (OE plus Leaguepedia stand-in rows).
@@ -78,8 +80,8 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
    the team's home league. Competitions OE doesn't cover get no stand-in rows, so their
    teams trip the freshness guard for 4 days after such a match.
 6. **Busy team (H27):** either team has another match on the Leaguepedia schedule before
-   this one, or is still playing one (no result yet, scheduled up to 12 h ago). The prediction would be out
-   of date by the start.
+   this one, or is still playing one (no result yet, scheduled up to 72 h ago; 12 h until 2026-12-24, which missed results
+   entered late). The prediction would be out of date by the start.
 7. **Bo2** (part K): never picked. The model prices too many draws in true Bo2 leagues (34.9% vs 29.3%
    actual) and there are too few listed Bo2 series to fix and test it. Greek HLL regular splits were Bo2 in
    2026 (and six Rift Legends matches). Three-way (win/draw/win) Polymarket US markets are skipped as well.
@@ -87,6 +89,13 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
    written to `logs/ERRORS.txt`, when an input that is missing in under 1% of the backtest is missing, when team form is missing although both teams have
    played, when a value lies outside anything in the backtest (career game counts: 30% beyond it), when the days since a team's last game don't fit the
    data, or when there is no probability. Tested on 2026's inputs (no results, no prices): 0.8% of matches. Applies to each model on its own.
+9. **Schedule too old** (2026-12-24): guards 1, 4, 5 and 6 rest on the Leaguepedia schedule. The time of its last successful refresh is stored. If that is missing or
+   more than 3 hours old, matches are logged and **nothing is picked**. An answer that is empty, incomplete or has other columns doesn't count as a refresh.
+10. **A guard that can't run means no pick** (2026-12-24): a missing or unreadable file, or a crash in any guard, blocks every match of that run. The reason goes to
+    `logs/ERRORS.txt` (the same one at most every 3 hours). So does a venue that can't be read or whose answer has changed its format; that venue has no picks in that run.
+11. **Moved, cancelled and unclear matches** (2026-12-24): only a match still to be played confirms a market (not one that is finished, forfeited or annulled). The earlier of the market's and the
+    schedule's start counts for the last 30 minutes, so a match moved forward is never picked while it is being played. No pick when neither the market nor the schedule says the best-of.
+12. **Old prices** (2026-12-24): a run that takes more than 6 minutes (the laptop slept, or a source was slow) logs nothing.
 
 ## 3. What is not in the strategy (tested and not adopted)
 
@@ -113,6 +122,10 @@ layer with hard loss and stake limits, and the evidence in section 5. None of it
   either contract, both sides, spread 15¢ or less; empty when Kalshi couldn't be read), `kalshi_mid`, `market_age_h`,
   `first_seen`, `first_two_sided`, and `usd_0c` / `usd_1c` / `usd_2c` (dollars on offer at the signal price and up to 1¢ and
   2¢ above it, before fees). The two groups, `kalshi_live` true and false, are **reported separately all season**.
+- **Fill check** (user, 2026-12-24): the order book of every pick, shadow and reference pick is read again **120 seconds** after the pick, on the same route: best offer, cost with the fee, dollars at
+  that offer and within 1¢ and 2¢, and dollars left within 1¢ of the signal price (`picks_fills.jsonl` and so on). A book that can't be read is tried again for up to 20 minutes and marked late.
+  **The later price is the main result all season** (ROI, CLV, the reviews of 5a and H42); the signal price is reported beside it. The backtest bought 2 minutes after the signal at 1¢ worse.
+  A pick without an offer at that moment, or whose book was never read, counts only at the signal price, and how many there are is reported.
 - **Inputs are logged** for every pick, shadow pick and 6-hour row (`data/paper/inputs.jsonl`), with the trained model behind them (`data/paper/models/`);
   `python -m lolbot.input_check reproduce` recomputes the logged probabilities.
 - **New market types** (since 2026-12-24, `lolbot.market_types`): each daily update lists every LoL market type on Kalshi and Polymarket US and reports new ones. Their prices
@@ -151,7 +164,7 @@ the all-series measures and reported separately.
 
 | # | Measure | Definition |
 |---|---|---|
-| M1 | CLV per pick | closing mid − cost, and closing bid − cost (cents). Close = last usable quote before the start, at most 60 min old |
+| M1 | CLV per pick | at the price about 2 minutes after the pick (section 4): closing mid − cost, and closing bid − cost (cents). Close = last usable quote before the start, at most 60 min old |
 | M2 | Log loss | market mid vs model vs frozen blend on the same series, paired differences with 90% CI |
 | M3 | Calibration | slope of outcome on logit(p), no intercept, for the model and the blend; 1 = right |
 | M4 | Horse race | logistic regression of the outcome on logit(mid) and logit(model), no intercept; the model's weight with 90% CI (2026: 0.40 ± 0.12 for `bavg`; 0.363 for the previous model, on which the table below is based) |
@@ -228,6 +241,9 @@ is a check that the logging works, not a verdict.) Per venue, season to date:
 instead of either, has 142 at +57.2% and 95 at +9.3%.) The history has no order sizes, so nobody knows whether those early
 prices could be bought. Nothing is tuned on this split, and the primary rule doesn't change.
 
+**Amended 2026-12-24 (user: the later price is the main result), before any 2027 data exists:** the offers, the price and `usd_1c` below are those of the second look, about 2 minutes
+after the pick. Picks without an offer then are not in the sample; how many there are is reported.
+
 **Hypothesis.** Early Polymarket US picks of the primary rule (`kalshi_live` false at the pick, minor leagues) (a) beat the
 closing price and (b) had enough money on offer to matter.
 
@@ -237,7 +253,7 @@ almost no money behind the best prices. The price test is now weighted by dollar
 | | Fixed in advance |
 |---|---|
 | Sample | early picks with a closing price, in the order the matches start. Read at the **40th** (interim) and the **100th** (final), or never: fewer than 100 by October 31, 2027 = not shown |
-| Weight | w = min(`usd_1c`, $100): the dollars on offer up to 1¢ above the signal price, at most $100. Book not readable: w = 0 |
+| Weight | w = min(`usd_1c`, $100): the dollars on offer up to 1¢ above the best offer of the second look, at most $100. Book not readable: w = 0 |
 | Cost | the average fill price for w dollars, walked through the logged book, fee included |
 | (a) price | w-weighted mean of closing mid − cost; bootstrap over whole match days (10,000 draws, fixed seed) |
 | (b) size | at least **60%** of the picks had `usd_1c` of **$50** or more |
@@ -269,6 +285,13 @@ the season-opener guard. Written to `data/paper/shadow_picks.jsonl` and settled 
 quoting) is the group of interest; `major_kalshi_live` is kept for comparison. **January openers are logged too and flagged
 `opener`; they are reported separately** and never pooled with the rest. 2026: 20 early bets, +34.7% [+3.8, +65.5] (the
 review's reading: 26, +27.3% [−1.8, +61.1]); 39 with Kalshi quoting, −0.5%. Far too few to act on. Descriptive in 2027.
+
+## 5e. Shadow: likeliest line-ups (never a pick, no stake; the user, 2026-12-24)
+
+The primary model assumes each team's last line-up plus dated roster moves. The shadow asks a small model (`lolbot.lineup_guess`, trained on the line-ups of 2021-25, no match results, no 2026) who is likeliest
+to start in each role, and gives those line-ups to the same trained model B with the same weights, guards, edge and timing. Own files: `lineup_picks.jsonl`, `lineup_considered.jsonl`, their fills and settlement;
+the monthly summary compares it with the primary on the same matches. It runs after the primary has logged, not at all when a run is already slow (200 seconds), and an error in it stops nothing.
+2024-25: minor-league log loss −0.0027 [−0.0054, −0.0002], a thin pass. Descriptive in 2027: it can't replace the primary during the season.
 
 ## 6. If H30 fails (Kalshi January–June, pre-registered in the research log)
 
@@ -312,6 +335,13 @@ Bug fixes that make the code do what this file says are allowed and are dated be
 changes which matches are picked, at what price or stake, needs the user's OK.
 
 ## Change log
+
+- 2026-12-24 (evening): on the user's instruction after an outside read of `live.py`. **The primary rule, model and weights are unchanged; everything added can only remove picks.** Guards 9–12 added,
+  busy-team window 12 h → 72 h. Fill check about 2 minutes after every pick; that price is the main result, also for H42 (5c, amended). Faults fixed: a cancelled, forfeited or finished match could
+  confirm a market; a match moved forward could be picked while being played; the picks task could be stopped by its 9-minute limit during a Leaguepedia outage; two settlements at the same time
+  could count a pick twice; the daily update was tied to winter time and would have run an hour late from March 14.
+  Also decided by the user: matches OE never gets stay out; Ground Zero Academy stays two teams; the line-up guess runs as a shadow (5e).
+  Stand-in rows are cut per league (guard 1): unrelated matches move no more than in an ordinary daily update.
 
 - 2026-12-24: on the user's instruction. Teams OE lists twice (by name, then by ID) are joined under the rule in guard 4 (`lolbot.team_ids`): a repair of the data. Calibration, blend weights, edge, timing, scope and
   stakes are unchanged. Map chances of other 2026 matches move by 0.0007 (median), 0.0107 at most. The second repair (keeping matches OE never gets) stays off: it moves some unrelated matches by more than a tiny amount.

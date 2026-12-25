@@ -160,6 +160,11 @@ def prepare(box: Path) -> None:
         if (ROOT / "data/processed" / n).exists():
             shutil.copy2(ROOT / "data/processed" / n, box / "data/processed")
     shutil.copy2(ROOT / "data/paper/strategy.json", box / "data/paper")
+    shutil.copy2(ROOT / "data/paper/lineup_model.txt", box / "data/paper")
+    f = box / "data/paper/strategy.json"; f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "lineup_shadow": True}), encoding="utf-8")
+    (box / "data/leaguepedia/history").mkdir()
+    for f in (ROOT / "data/leaguepedia/history").glob("*_202*.parquet"):
+        os.link(f, box / "data/leaguepedia/history" / f.name)  # only read
 
 
 def main() -> int:
@@ -167,9 +172,13 @@ def main() -> int:
     ap.add_argument("--box", required=True)
     ap.add_argument("--states", default="0,1,2,3,4,5")
     ap.add_argument("--picks-only", action="store_true")
+    ap.add_argument("--league-cut", type=float, default=None, help="test: another data.LEAGUE_CUT_DAYS in the sandbox (0 = off)")
     a = ap.parse_args()
     box = Path(a.box)
     prepare(box)
+    if a.league_cut is not None:
+        f = box / "src/lolbot/data.py"; t = f.read_text(encoding="utf-8"); assert t.count("LEAGUE_CUT_DAYS: float | None = 14") == 1
+        f.write_text(t.replace("LEAGUE_CUT_DAYS: float | None = 14", f"LEAGUE_CUT_DAYS: float | None = {a.league_cut or None}"), encoding="utf-8")
     m = world(ROOT / "data/leaguepedia")
     G, P = scoreboards(m, ROOT / "data/leaguepedia")
     m.assign(score=m["score"].map(list), la=m["la"].map(json.dumps), lb=m["lb"].map(json.dumps)).to_parquet(box / "matches.parquet", index=False)
@@ -185,6 +194,7 @@ def main() -> int:
             for n, new, key in (("sb_games", G[fin], "GameId"), ("sb_players", P[P["GameId"].isin(G.loc[fin, "GameId"])], "GameId")):
                 pd.concat([pd.read_parquet(ROOT / f"data/leaguepedia/{n}.parquet"), new], ignore_index=True).to_parquet(box / f"data/leaguepedia/{n}.parquet", index=False)
             schedule(m, now).to_parquet(box / "data/leaguepedia/schedule_recent.parquet", index=False)
+            (box / "data/leaguepedia/schedule_recent.json").write_text(json.dumps({"refreshed": now.isoformat()}))
             oe_file(box, oe, m, now)
             todo = daily.steps(now.to_pydatetime())
             print("steps:", [(s[0], "critical" if s[2] else "side") for s in todo if s[0].startswith(("OE", "Leaguepedia season", "weekly"))])
@@ -201,7 +211,8 @@ def main() -> int:
                 (box / f"state{i}").mkdir(exist_ok=True)
                 shutil.copy2(box / f"data/processed/{n}.parquet", box / f"state{i}")
             shutil.copy2(box / "data/leaguepedia/team_aliases.json", box / f"state{i}")
-            for n in ("schedule_recent.parquet", "bridge_maps.json"):
+            shutil.copy2(box / "data/processed/appear.pkl", box / f"state{i}")
+            for n in ("schedule_recent.parquet", "schedule_recent.json", "bridge_maps.json"):
                 shutil.copy2(box / "data/leaguepedia" / n, box / f"state{i}")
         r = subprocess.run([sys.executable, "-W", "ignore", str(ROOT / "scripts/rehearsal_picks.py"), str(box), str(i), when], cwd=box, env=env)
         bad += r.returncode != 0

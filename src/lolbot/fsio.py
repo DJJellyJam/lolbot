@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -24,14 +25,22 @@ def _swap(tmp: Path, dest: Path, wait_s: float = 60) -> None:
 
 def write_parquet(df, dest: Path, **kw) -> None:
     tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
-    df.to_parquet(tmp, index=kw.pop("index", False), **kw)
+    try:
+        df.to_parquet(tmp, index=kw.pop("index", False), **kw)
+    except OSError:  # a full disk: don't leave the half-written copy behind
+        tmp.unlink(missing_ok=True)
+        raise
     _swap(tmp, dest)
 
 
 def write_json(obj, dest: Path, **kw) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(obj, default=str, **kw), encoding="utf-8")
+    try:
+        tmp.write_text(json.dumps(obj, default=str, **kw), encoding="utf-8")
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
     _swap(tmp, dest)
 
 
@@ -58,3 +67,22 @@ def append_jsonl(path: Path, rows: list[dict]) -> None:
             torn = f.read(1) != b"\n"
     with open(path, "a", encoding="utf-8") as f:
         f.write(("\n" if torn else "") + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+
+
+@contextmanager
+def only_one(path: Path):
+    """Yields True for the first program that asks, False while it is still running. Windows drops the lock if that program is killed."""
+    import msvcrt
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+") as f:
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)

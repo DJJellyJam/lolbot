@@ -7,6 +7,74 @@ Corrected since: Polymarket US's **support confirmed** on 2026-12-23 that the us
 
 ---
 
+# Section 1 of the twenty-second update (2026-12-24, 16:25)
+
+| Your item | Status |
+|---|---|
+| 1. Backup | **Built and tested, waits for the USB drive.** `cryptography` is installed |
+| 2. B3 repairs | **Merged team names: on. Filled-in matches: stopped,** they move some unrelated matches by more than a tiny amount |
+| 3. Props | **Done:** entry tool, level correction, maps 1–3, 300-line rule |
+| 4. B1 lineups | **Passed, thinly.** Not live, your choice |
+| 4. B2 start of season | **No improvement found, closed** |
+
+**Merged team names (12 of 13 joined)**
+
+| Team | ID ends in | Games under the name | Games under the ID | Shared players |
+|---|---|---|---|---|
+| Bamboo Juice | cd95db75 | 14, Jan 31–Feb 8 | 12, Apr 11–19 | 6 |
+| Bubliki | dba0639e | 15, Apr 29–Jun 2 | 31, Jun 3–Sep 22 | 5 |
+| CAG OSAKA | afc6fb70 | 2, Jan 31 | 24, Jan 31–Apr 19 | 5 |
+| Croatian Flair | 3903b4c4 | 10, Feb 19–Mar 4 | 11, Apr 15–28 | 4 |
+| DeathMark E-Sports | eeecf214 | 8, Jun 17–18 | 5, Jun 20 | 3 |
+| Dominion Goblins | e1e800dd | 6, Jul 22–Aug 12 | 12, Sep 3–10 | 4 |
+| Hooligans | 5cceaaeb | 3, Jul 28 | 12, Jul 29–Aug 19 | 5 |
+| Magyar Gamer Szövetsèg | 3bd302dc | 3, Sep 6 | 16, Sep 7–20 | 3 |
+| Only The Family | 67e41748 | 2, Aug 20 | 22, Aug 26–Sep 23 | 4 |
+| Rugby Club Havířov | 9bfb0942 | 2, Apr 22 | 45, Apr 25–Oct 11 | 3 |
+| TQ DURPA KASHLQ | b561d5c8 | 4, Feb 18–25 | 7, May 6–20 | 3 |
+| Vantex Esports | e54c4499 | 2, Feb 18 | 14, Feb 25–Mar 12 | 5 |
+| **Ground Zero Academy: left separate** | 4d0cc02b | 4, Apr 29–May 26 | 4, Aug 3–10 | **2** (Chain1, PeanutCoco) |
+
+- Ground Zero Academy: Leaguepedia lists two players leaving and three arriving or moving up in July, but not every change, so the rule doesn't pass.
+- The check found a mistake of mine: Bamboo Juice's join also took in 18 games of spring 2025 with a mostly different roster. Only games since a team's last break of over 180 days are joined now.
+- It cuts blocked minor-league matches of 2026 from 331 to 288 of 3,029. Every future join is logged in `logs/team_joins.log`; doubtful ones show up in the daily status.
+
+**How far unrelated matches move** (win chance of one map)
+
+| | Matches | Typical | 99% below | Largest |
+|---|---|---|---|---|
+| Merged names, 2026 | 4,380 | 0.07 points | 0.5 points | 1.1 points |
+| Filled-in matches, 2021–25, no link at all | 14,460 | 0.10 points | 1.2 points | **8.6 points** |
+| Same, only an indirect link | 2,242 | 0.33 points | 1.8 points | **19 points** |
+
+- The large moves come from new teams (their starting rating follows their league's level) and from changed lineup guesses. I found no bug. Accuracy on unaffected matches didn't get worse in the earlier test.
+- It would change nothing today: no covered match since December 1 is missing from OE.
+- Checks after switching the merge on: 88 of 88 unit tests, live code equal to the reference (127 of 127 matches in May on the old tables, 78 of 78 in June on the merged ones), both dry runs, all six rehearsal moments, and the audit (56 rules, 0 mismatches).
+- Calibration and blend weights are unchanged.
+
+**Lineups (B1), one look at 2024–25**
+- All five starters right: 79.4% to 81.4% of minor-league teams. Log loss 0.5836 to 0.5809, −0.0027 [−0.0054, −0.0002] on 8,102 matches, calibration not worse. It passes, but only just.
+- Averaging over likely lineups doesn't beat its shuffled control, so it fails.
+- Knowing the real lineups would gain six times as much (−0.0161).
+
+**Start of season (B2):** all five rating variants land within 0.0002 of today's model on 2022–23, and more uncertainty makes it worse. There was nothing to confirm, so its 2024–25 look is unused. The 4-week guard stays.
+
+**Player props**
+- **Entry tool:** `python -m lolbot.prop_lines`, guide in `docs/props_entry.md`. It logs time, both chances, lineup confirmed or not, and the payout offered, and values whole entries with the players moving together.
+- **Unplayed maps:** both rules are shown and marked UNCONFIRMED until your scoring chart is here.
+- **Maps 1–3 on 2024–25, description only:** better than the adjusted last-10 average on over/under in all nine comparisons. Exact totals of kills are worse over three full maps. Overs are again too low, by 1 to 4 points.
+- **Level correction:** set on 2022–23 (half-life 150 games) and frozen. It gained a little there and moved kills by at most 6%. It hasn't been tested on later years; it runs next to the uncorrected model.
+- **300-line rule:** resamples whole matches, needs 60 of them.
+
+**Waiting for you**
+1. The drive letter. Then, in your own PowerShell window in the project folder, run `$env:PYTHONPATH = "$PWD\src"` and `.\.venv\Scripts\python.exe -m lolbot.backup setup E:` (with your letter), and type the passphrase there. Keep a copy of it away from this laptop.
+2. Filled-in matches: leave off (my recommendation) or switch on despite the moves?
+3. Lineup guess: shadow (my recommendation: the gain is thin and the live version isn't built), live, or leave it out? It has to be settled by January 10.
+4. Ground Zero Academy: join or keep separate?
+5. PrizePicks' scoring chart.
+
+---
+
 # Section 1 of the twenty-first update (2026-12-24, 11:15)
 
 **Part A, readiness**

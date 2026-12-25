@@ -1,5 +1,5 @@
 {
- "recorded": "2026-12-24T18:32:41Z",
+ "recorded": "2026-12-25T00:30:03Z",
  "state": {
   "python": "3.14.11",
   "packages": {
@@ -11,8 +11,8 @@
    "pyarrow": "26.0.1"
   },
   "code": {
-   "src/lolbot/bmodel.py": "aad4f47dfbb2c71197915e2dcc07630149d7355c2b6678a4303e0a6932de40cb",
-   "src/lolbot/live.py": "89c0765b5ec3178083f677e6d4b06d73acf7942ccc59b8b61009976184297066",
+   "src/lolbot/bmodel.py": "8a6b90aeffa89926d03c02585ea78ad568666e866ff4028148d5b28a86f41c23",
+   "src/lolbot/live.py": "3efd1aa68be854ecfed9578ec38889671342b54bddfed9b2a796e57f4ac84ffe",
    "src/lolbot/features.py": "20ae4bfb9ee7d1781c781556630072bcd245a40d33a8f9fdc67820b62ec8a775",
    "src/lolbot/extra_features.py": "b1d000e08000f1d907fbd11b7907beb1355abdd1c53bb1fb217e857999e56d17",
    "src/lolbot/lineups.py": "52412b82e3ac43202174ff398ccb2de71d13d76a4b71741dd3484288977b15df",
@@ -20,25 +20,27 @@
    "src/lolbot/gbm.py": "28626e5e743e0b1e44b2548fc25b11f0b36237251cb339c27e0dd1d00a59ebeb",
    "src/lolbot/evaluate.py": "e72ab7cee53d2500f9ba024e74f8c2664aade8453f4fa23eb2a7d9a40037deb3",
    "src/lolbot/series_shape.py": "0329692f1afcf8377b372d5e865615b116dbbb6399aa750e4f506109b6a409d2",
-   "src/lolbot/data.py": "fd056e413499b1f7ee47bc56834292d274bdf5f64f49141ef1d3d6443300c1ea",
-   "src/lolbot/lp_bridge.py": "eac0cb93f6a0607d4b37346e50a018de6356710e2da4f1b83fd5b87036b1915f",
+   "src/lolbot/data.py": "ffa29af32200018a9df16ebf814630c14a6c74b86be76f923dfc4b65f7891361",
+   "src/lolbot/lp_bridge.py": "9f093a7cbffaf70a9f000724dd03d8f875a16cfbb226c7827fc915cb65dcc578",
    "src/lolbot/identity.py": "6be3f0872ada0874d345ccf760515acabfcaee49c153c7f1cd7798cc70b45368",
-   "src/lolbot/team_ids.py": "47715ea625c9097183e966440b9a96c59173c3ae421958c3631d755fbdd214a3",
+   "src/lolbot/team_ids.py": "44a4a9c6d1d0552e3731c55b547730ac5a50e6bd526a683649f906f9feb74817",
    "src/lolbot/matching.py": "c46e089b6eccaf08a7f0f1661780606e3f013d7af1f9ce903cbec72412be3273",
    "src/lolbot/freshguard.py": "b53f29c83c4788df9a1e599c62dd5349fd396c83a88e74c6c3c4b8e727ccb560",
    "src/lolbot/backtest.py": "a765f01ebe55bbd544fe4e6137c7931d294b3a3781156b72ca6fbf83ee0299c8",
    "src/lolbot/polyus.py": "13d7c786aae7a084926c4765f46d0f8e1248bad11b4b69a0e43829ac298def39",
    "src/lolbot/price_logger.py": "ba80f5fa3a38e9e6fe214f99a6a976af02000779856cf765a7374d4dce743651",
    "src/lolbot/market_types.py": "375cf95026275ab7ba8a3376f55cd09e084ef40bedc9c8f2d0fe881812b420c4",
-   "src/lolbot/leaguepedia.py": "58f3ecf521fcc428708474585294a4758127d55d32cef6229972b2903a215cfe",
+   "src/lolbot/leaguepedia.py": "c9c3d0da2805b604d0f23c4aa76f5aed0927a6afed2e832d0d84e25b3d90217e",
    "src/lolbot/oracles_elixir.py": "e701da5dbe73228a1af8482b14385baaf37097bfcde62932dc17c7ab04262261",
-   "src/lolbot/input_check.py": "8107ed66395a4c3340f9b1954c865b5daf9bf55b61a3b8709666596d4625c4fa",
+   "src/lolbot/input_check.py": "b116dfe4c91ab83d8a04f0ce79b340cc797c63d85fc09638ac1735b62d0bd3ee",
+   "src/lolbot/alerts.py": "8e507c8527b8c3cb34f3eecb03f41f768dcad59fb06138cd327ec24df38ed3e9",
+   "src/lolbot/lineup_guess.py": "8665cafae950a7529a5a89ff3b42ec5940739a3d14e26ad14abf594993c2c695",
    "src/lolbot/h42.py": "1d5f022e3d4f5dde3316d3ace5c4278f596295a4cdf67fb240b386c551a0d148",
-   "src/lolbot/season_report.py": "79990a3e093c57ef4db90751780de6ecafd091c6538657babda5337703fd6a98",
-   "src/lolbot/daily.py": "09e408faadd59dc53cff7e5336ececc70f3a9019bb78882b80121c85a58fea3a",
-   "src/lolbot/fsio.py": "badab74b9ff6ff407eae53c5a871b6dc953ccfe9d4370502190fc93ebdea2cda",
-   "src/lolbot/freeze.py": "06e395e0054fa138004a7884d49b2ed514c4054b7690bdf4a85a9d65e6481510",
-   "scripts/run_paper_picks.ps1": "e66d6b4c29bfc4ec040bfb4ea9960b779a2087cdef261a551565ad088b65358a",
+   "src/lolbot/season_report.py": "334978d3d9e7d24d19e798a145d4056919bedf5d25506e4e97b6f11ecfbb95fb",
+   "src/lolbot/daily.py": "f805f1421f5f60e8705e15ec2cf5cdf5bd6da7fcc3bf57ff0063c4478e5273a6",
+   "src/lolbot/fsio.py": "2d2f9ac482428dd2fdf94801dfda444abb2c9bffef6006ef5eb6588f1d477212",
+   "src/lolbot/freeze.py": "e8afc607010720989e34ab81eaefb25f5270ac6b3336d26450a2a58c0cdcf7a1",
+   "scripts/run_paper_picks.ps1": "e8c5ba2904f1dfc4d4d7b0c53d634d3536b50ead336efbc851d22985d4cb9cf9",
    "scripts/update_daily.ps1": "3fdecb711417ec2efe8bd39595921a2ded369cd1bf80c43d6c98638c11e8a2a4"
   },
   "model": {
@@ -49,8 +51,9 @@
    "data/processed/trprroster_series_preds.parquet": "ec7eed1dffb2050229f37b7929c91f54dd771b73bd1f53eab6ff7ca8e9952f1f"
   },
   "strategy": {
-   "data/paper/strategy.json": "d31b8e72cca0555f25da7e709092c1bba1cb424cd254fb9975cc010eefe25947",
-   "docs/strategy_2027.md": "d76036651005dea427f448aa625c15e09340cc7f20fc56fe7a78fd4340b4bb17",
+   "data/paper/strategy.json": "fbebd771a9259b979b23439c7dbc386c7bed18b6ddb18398d66dd2527b6fe7e8",
+   "data/paper/lineup_model.txt": "75b4f22177ef073b07864cc5199070c7d62e05e262874d8ff3f074e1ad6de880",
+   "docs/strategy_2027.md": "fac4c5be75db3308bd12f084dd2456bf153d13fe97088575e48faeaec2db3475",
    "data/processed/input_baseline.json": "3de907e7d8c8cf51dde3044ab255573fe3bd75735abf65ffd22d02cc3434479f"
   }
  },
@@ -110,7 +113,8 @@
      "rule_from": "kalshi"
     }
    }
-  }
+  },
+  "lineup_shadow": true
  },
  "history": [
   {
@@ -155,6 +159,29 @@
     "src/lolbot/freshguard.py (code) changed",
     "src/lolbot/lp_bridge.py (code) changed",
     "src/lolbot/team_ids.py (code) changed",
+    "docs/strategy_2027.md (strategy) changed"
+   ]
+  },
+  {
+   "at": "2026-12-25T00:30:03Z",
+   "why": "Part S: schedule age and fail-closed guards, 2-minute fill check, line-up shadow, stand-in rows cut per league (user, 2026-12-24)",
+   "changed": [
+    "scripts/run_paper_picks.ps1 (code) changed",
+    "src/lolbot/alerts.py (code) changed",
+    "src/lolbot/bmodel.py (code) changed",
+    "src/lolbot/daily.py (code) changed",
+    "src/lolbot/data.py (code) changed",
+    "src/lolbot/freeze.py (code) changed",
+    "src/lolbot/fsio.py (code) changed",
+    "src/lolbot/input_check.py (code) changed",
+    "src/lolbot/leaguepedia.py (code) changed",
+    "src/lolbot/lineup_guess.py (code) changed",
+    "src/lolbot/live.py (code) changed",
+    "src/lolbot/lp_bridge.py (code) changed",
+    "src/lolbot/season_report.py (code) changed",
+    "src/lolbot/team_ids.py (code) changed",
+    "data/paper/lineup_model.txt (strategy) changed",
+    "data/paper/strategy.json (strategy) changed",
     "docs/strategy_2027.md (strategy) changed"
    ]
   }

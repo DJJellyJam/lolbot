@@ -115,10 +115,13 @@ def joins() -> dict[str, str]:
         return {}
 
 
+KEPT_SEPARATE = {"name:Ground Zero Academy"}  # decided by the user, 2026-12-24
+
+
 def open_cases() -> list[str]:
-    """Candidates the rule doesn't join, for the daily status."""
+    """Candidates the rule doesn't join and the user hasn't decided on, for the daily status."""
     try:
-        return [f"{x['name'][5:]}: {x['why']}" for x in json.loads(STATE.read_text(encoding="utf-8")) if not x["join"]]
+        return [f"{x['name'][5:]}: {x['why']}" for x in json.loads(STATE.read_text(encoding="utf-8")) if not x["join"] and x["name"] not in KEPT_SEPARATE]
     except (OSError, ValueError):
         return []
 

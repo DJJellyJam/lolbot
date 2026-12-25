@@ -143,7 +143,8 @@ def quick_steps(now: datetime) -> list[tuple[str, list[str], bool]]:
     return [("Leaguepedia scoreboards", ["lolbot.lp_bridge", "fetch", "--since", since], True),
             ("Leaguepedia bridge rows", ["lolbot.lp_bridge", "rows"], True),
             ("processed tables", ["lolbot.data"], True),
-            ("hybrid ratings", ["lolbot.ratings", "--no-tune"], True)]  # the patch input of the next match needs the new games' ratings
+            ("hybrid ratings", ["lolbot.ratings", "--no-tune"], True),  # the patch input of the next match needs the new games' ratings
+            ("line-up tables (shadow)", ["lolbot.lineup_guess"], False)]
 
 
 def run_step(name: str, args: list[str], log, timeout: int = 3600) -> dict:
@@ -184,6 +185,7 @@ def steps(now: datetime) -> list[tuple[str, list[str], bool]]:
         ("features", ["lolbot.features"], True),
         ("patch features", ["lolbot.extra_features", "patch"], True),
         ("model B features", ["lolbot.bmodel", "build"], True),
+        ("line-up tables (shadow)", ["lolbot.lineup_guess"], False),
         ("Leaguepedia roster moves", ["lolbot.leaguepedia", "rosterchanges", "--since", roster_since], False),
         ("Leaguepedia schedule", ["lolbot.leaguepedia", "recent"], False),
         # Next season's tournaments and rosters (team identity for rebuilt rosters), weekly.
@@ -308,7 +310,8 @@ def write_status(results: list[dict], checks: list[dict], crit: set[str]) -> int
     failed = [r for r in results if r["exit"] != 0]
     bad = [c for c in checks if not c["ok"] and c["level"] in ("error", "warn")]
     from lolbot.input_check import recent
-    alarms = recent()  # matches the live picks skipped in the last 48 hours because an input looked wrong
+    from lolbot.alerts import recent as live_errors
+    alarms = recent() + live_errors()  # matches the live picks skipped in the last 48 hours because an input looked wrong
     status = {"run_at": f"{_now():%Y-%m-%dT%H:%M:%SZ}", "steps": results, "checks": checks,
               "failed_steps": [r["step"] for r in failed], "stale": [c["check"] for c in bad]}
     (STATUS / "last_run.json").write_text(json.dumps(status, indent=1, default=str), encoding="utf-8")

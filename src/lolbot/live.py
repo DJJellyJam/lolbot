@@ -22,6 +22,8 @@ import argparse
 import json
 import re
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -32,7 +34,7 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
-from lolbot import bmodel, input_check
+from lolbot import alerts, bmodel, input_check
 from lolbot.evaluate import series_prob
 from lolbot.features import team_form
 from lolbot.gbm import PARAMS, TRAIN_START, _params, _predict, feature_frame
@@ -65,51 +67,83 @@ def is_playoff_stage(tournament: str | None, match_id: str | None) -> bool:
     return bool(_PLAYOFF_RE.search(text))
 
 
-def playoff_flags(mk: pd.DataFrame, idx: dict, now: pd.Timestamp, window_h: float = 12) -> list[bool]:
-    """Per market row: playoff stage named in the market's league text, else the Leaguepedia
-    schedule (data/leaguepedia/schedule_recent.parquet) row for the same team pair within 12h."""
-    sched = {}
-    rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
-    if rf.exists():
-        rs = pd.read_parquet(rf)
-        rs = rs[(rs["start"] > now - pd.Timedelta(days=1))]
-        for r in rs.itertuples(index=False):
-            a, b = map_team(r.Team1, idx)[0], map_team(r.Team2, idx)[0]
-            if a and b:
-                sched.setdefault(frozenset((a, b)), []).append((r.start, is_playoff_stage(r.tournament, r.MatchId)))
-    out = []
-    for r in mk.itertuples(index=False):
-        if is_playoff_stage(getattr(r, "league_text", None), None):
-            out.append(True)
-            continue
-        cand = [(abs((s - r.start).total_seconds()), f) for s, f in sched.get(frozenset((r.team_key, r.opp_key)), [])
-                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= window_h * 3600]
-        out.append(min(cand)[1] if cand else False)
-    return out
+SCHED_MAX_AGE_H = 3.0  # an older Leaguepedia schedule may miss a finished, moved or cancelled match: no picks (user, 2026-12-24)
+SCHED_NEEDS = ("Team1", "Team2", "start", "BestOf", "tournament", "Winner", "Team1Score", "Team2Score", "MatchId")
 
 
-def schedule_best_of(mk: pd.DataFrame, idx: dict, now: pd.Timestamp, window_h: float = 12) -> list:
-    """Per market row: BestOf from the Leaguepedia schedule row for the same team pair within
-    12 h, else None. Kalshi and Polymarket US titles do not state the best-of."""
-    sched = {}
-    rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
-    if rf.exists():
-        rs = pd.read_parquet(rf)
-        rs = rs[(rs["start"] > now - pd.Timedelta(days=1)) & rs["BestOf"].notna()]
-        for r in rs.itertuples(index=False):
-            a, b = map_team(r.Team1, idx)[0], map_team(r.Team2, idx)[0]
-            try:
-                bo = int(r.BestOf)
-            except (TypeError, ValueError):
-                continue
-            if a and b and bo in (1, 2, 3, 5):
-                sched.setdefault(frozenset((a, b)), []).append((r.start, bo))
+def load_schedule(now: pd.Timestamp) -> tuple[pd.DataFrame | None, str | None]:
+    """(Leaguepedia schedule or None, why it can't carry the guards or None). The guards need it readable and refreshed successfully
+    within SCHED_MAX_AGE_H (leaguepedia.recent_schedule writes the time)."""
+    d = ROOT / "data" / "leaguepedia"
+    try:
+        rs = pd.read_parquet(d / "schedule_recent.parquet")
+        gone = [c for c in SCHED_NEEDS if c not in rs]
+        if gone or rs["start"].dt.tz is None:
+            raise ValueError(f"columns missing: {gone}" if gone else "start times without a time zone")
+    except Exception as e:
+        return None, f"the Leaguepedia schedule can't be read ({type(e).__name__}: {str(e)[:120]})"
+    try:
+        t = pd.Timestamp(json.loads((d / "schedule_recent.json").read_text(encoding="utf-8"))["refreshed"])
+        age = (now - t).total_seconds() / 3600
+    except Exception as e:
+        return rs, f"the time of the last successful schedule refresh is missing ({type(e).__name__})"
+    if not -0.1 <= age <= SCHED_MAX_AGE_H:  # (a time in the future means a wrong clock)
+        return rs, f"the Leaguepedia schedule was last refreshed {age:.1f} h ago ({t:%Y-%m-%d %H:%M} UTC; limit {SCHED_MAX_AGE_H:.0f} h)"
+    return rs, None
+
+
+def to_play(rs: pd.DataFrame | None, now: pd.Timestamp) -> pd.DataFrame | None:
+    """The schedule without finished, forfeited and annulled matches: only a match that is still to be played can confirm a market."""
+    if rs is None:
+        return None
+    from lolbot.freshguard import _flag, finished
+    s = rs[(rs["start"] > now - pd.Timedelta(days=1))]
+    s = s.drop(index=finished(s, now).index)
+    for c in ("FF", "IsNullified"):
+        if c in s:
+            s = s[~s[c].map(_flag).to_numpy(bool)]
+    return s
+
+
+def with_keys(rs: pd.DataFrame, idx: dict) -> pd.DataFrame:
+    """Adds the two teams' keys (None: name not known)."""
+    key = {n: map_team(n, idx)[0] if isinstance(n, str) else None for n in pd.unique(pd.concat([rs["Team1"], rs["Team2"]]))}
+    k = lambda c: pd.Series([key.get(n) for n in rs[c]], index=rs.index, dtype=object)
+    return rs.assign(k1=k("Team1"), k2=k("Team2"))
+
+
+def near_rows(mk: pd.DataFrame, idx: dict, rs: pd.DataFrame | None, value, window_h: float) -> list:
+    """Per market row: value(schedule row) of the nearest schedule row for the same two teams within window_h, else None."""
+    sched: dict = {}
+    if rs is not None and "k1" not in rs:
+        rs = with_keys(rs, idx)
+    for r in rs.itertuples(index=False) if rs is not None else ():
+        a, b, v = r.k1, r.k2, value(r)
+        if a and b and v is not None:
+            sched.setdefault(frozenset((a, b)), []).append((r.start, v))
     out = []
     for r in mk.itertuples(index=False):
         cand = [(abs((s - r.start).total_seconds()), v) for s, v in sched.get(frozenset((r.team_key, r.opp_key)), [])
                 if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= window_h * 3600]
-        out.append(min(cand)[1] if cand else None)
+        out.append(min(cand, key=lambda x: x[0])[1] if cand else None)
     return out
+
+
+def playoff_flags(mk: pd.DataFrame, idx: dict, rs: pd.DataFrame | None, window_h: float = 12) -> list[bool]:
+    """Per market row: playoff stage named in the market's league text, else the Leaguepedia schedule row for the same team pair within 12h."""
+    near = near_rows(mk, idx, rs, lambda r: is_playoff_stage(r.tournament, r.MatchId), window_h)
+    return [is_playoff_stage(getattr(r, "league_text", None), None) or bool(n) for r, n in zip(mk.itertuples(index=False), near)]
+
+
+def schedule_best_of(mk: pd.DataFrame, idx: dict, rs: pd.DataFrame | None, window_h: float = 12) -> list:
+    """Per market row: BestOf from the Leaguepedia schedule row for the same team pair within
+    12 h, else None. Kalshi and Polymarket US titles do not state the best-of."""
+    def bo(r):
+        try:
+            return int(r.BestOf) if int(r.BestOf) in (1, 2, 3, 5) else None
+        except (TypeError, ValueError):
+            return None
+    return near_rows(mk, idx, rs, bo, window_h)
 
 
 # OE "leagues" that are events, not a team's home league (international, cups, invitationals).
@@ -119,29 +153,14 @@ EVENT_LEAGUES = {"WLDs", "MSI", "FST", "EWC", "KeSPA Cup", "DCup", "DCGI", "WSCI
                  "CCWS", "IC", "EM"}
 
 
-def schedule_league(mk: pd.DataFrame, idx: dict, now: pd.Timestamp, window_h: float = 12) -> list:
+def schedule_league(mk: pd.DataFrame, idx: dict, rs: pd.DataFrame | None, window_h: float = 12) -> list:
     """Per market row: the OE league of the Leaguepedia tournament for the same team pair
     within 12 h (lp_bridge.league_map), else None. This is the series' own league, as in the
     backtest; the fallback (the team's home league) is used when the schedule has no row."""
     from lolbot.lp_bridge import _league_token, league_map
-    sched = {}
-    rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
     mf = ROOT / "data" / "leaguepedia" / "bridge_maps.json"
-    if rf.exists():
-        lm = league_map(json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {})
-        rs = pd.read_parquet(rf)
-        rs = rs[(rs["start"] > now - pd.Timedelta(days=1))]
-        for r in rs.itertuples(index=False):
-            a, b = map_team(r.Team1, idx)[0], map_team(r.Team2, idx)[0]
-            lg = lm.get(_league_token(r.tournament))
-            if a and b and lg:
-                sched.setdefault(frozenset((a, b)), []).append((r.start, lg))
-    out = []
-    for r in mk.itertuples(index=False):
-        cand = [(abs((s - r.start).total_seconds()), v) for s, v in sched.get(frozenset((r.team_key, r.opp_key)), [])
-                if pd.notna(r.start) and abs((s - r.start).total_seconds()) <= window_h * 3600]
-        out.append(min(cand)[1] if cand else None)
-    return out
+    lm = league_map(json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {})
+    return near_rows(mk, idx, rs, lambda r: lm.get(_league_token(r.tournament)), window_h)
 
 
 def _last_lineup(games: pd.DataFrame, team_key: str, before: pd.Timestamp) -> list:
@@ -193,9 +212,10 @@ def _rounds(m: pd.DataFrame) -> list[set]:
 
 
 def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame, tg: pd.DataFrame,
-                 pg: pd.DataFrame, states: pd.DataFrame | None = None, use_roster: bool = True, model: str = "trpr") -> pd.DataFrame:
+                 pg: pd.DataFrame, states: pd.DataFrame | None = None, use_roster: bool = True, model: str = "trpr", guess=None) -> pd.DataFrame:
     """matchups: team_a, team_b (OE keys), start (UTC), best_of, league. Team A is put on
-    blue; predictions are made side-neutral afterwards. Only data before `asof` is used."""
+    blue; predictions are made side-neutral afterwards. Only data before `asof` is used.
+    guess(m, line-ups) may replace the assumed line-ups (shadow of lolbot.lineup_guess)."""
     games = games[games["date"] < asof]
     tg = tg[tg["date"] < asof]
     pg = pg[pg["date"] < asof]
@@ -243,7 +263,10 @@ def features_for(matchups: pd.DataFrame, asof: pd.Timestamp, games: pd.DataFrame
             _ADJ.clear()
             _ADJ[k] = _roster_adjust_many(raw, games, pg, rc, asof)
         adj = _ADJ[k]
-    ov = {k: _overlap(adj[k], raw[k]) for k in raw}
+    if guess is not None:
+        adj = guess(m, adj)
+    # A guessed line-up of a team without any known game: 5, as in training (with the primary's rule such a team has no line-up at all).
+    ov = {k: 5.0 if guess is not None and not any(isinstance(x, str) for x in raw[k]) else _overlap(adj[k], raw[k]) for k in raw}
     for r in m.itertuples(index=False):
         ka, kb = (r.gameid, "Blue", r.team_a), (r.gameid, "Red", r.team_b)
         la, lb = adj[ka], adj[kb]
@@ -459,24 +482,37 @@ def _clock() -> pd.Timestamp:
 def _get(url, params=None):
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
-        return json.load(r)
+    for wait in (2, 6, None):  # a blip, a rate limit or a busy server is tried again; anything else fails at once
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if wait is None or not (e.code == 429 or e.code >= 500):
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if wait is None:
+                raise
+        time.sleep(wait)
 
 
-from lolbot.fsio import append_jsonl, read_jsonl  # noqa: E402
+from lolbot.fsio import append_jsonl, only_one, read_jsonl  # noqa: E402
 from lolbot.price_logger import _RULES_RE, kalshi_start, parse_kalshi_book, parse_polyus_book  # noqa: E402
 
 
 def open_kalshi() -> pd.DataFrame:
-    rows, cursor = [], None
+    rows, cursor, known, guessed = [], None, 0, 0
     while True:
         p = {"series_ticker": "KXLOLGAME", "status": "open", "limit": 1000}
         if cursor:
             p["cursor"] = cursor
         d = _get("https://api.elections.kalshi.com/trade-api/v2/markets", p)
-        for m in d.get("markets", []):
+        if not isinstance(d.get("markets"), list):
+            raise ValueError("the answer has no list 'markets': the format has changed")
+        for m in d["markets"]:
             mm = _RULES_RE.search(m.get("rules_primary") or "")
-            start = kalshi_start(m)[0]
+            start, how = kalshi_start(m)
+            known += "yes_bid_dollars" in m and "yes_ask_dollars" in m
+            guessed += how != "rules"
             rows.append({"venue": "kalshi", "market": m["ticker"], "event": m["event_ticker"],
                          "team": m.get("yes_sub_title"), "league_text": mm["league"] if mm else None,
                          "start": start, "bid": float(m.get("yes_bid_dollars") or 0),
@@ -487,6 +523,10 @@ def open_kalshi() -> pd.DataFrame:
     k = pd.DataFrame(rows)
     if k.empty:
         return k
+    if known < len(k) / 2 or (k["ask"] > 1).any() or (k["bid"] > 1).any():
+        raise ValueError("prices are missing or not in dollars: the format has changed")
+    if guessed > len(k) / 2:
+        raise ValueError("the rules text no longer states the start time: the format has changed")
     opp = k.groupby("event")["team"].agg(list).to_dict()
     k["opponent"] = [next((t for t in opp[e] if t != tm), None) for e, tm in zip(k["event"], k["team"])]
     return k
@@ -523,10 +563,12 @@ def open_polymarket() -> pd.DataFrame:
 
 def open_polyus() -> pd.DataFrame:
     """Polymarket US open LoL match markets with best bid/ask of the long (YES) side."""
-    rows, offset = [], 0
+    rows, offset, failed = [], 0, []
     base = "https://gateway.polymarket.us"
     while offset <= 5000:
-        evs = _get(f"{base}/v1/events", {"seriesId": 33, "closed": "false", "limit": 50, "offset": offset}).get("events", [])
+        evs = _get(f"{base}/v1/events", {"seriesId": 33, "closed": "false", "limit": 50, "offset": offset}).get("events")
+        if not isinstance(evs, list):
+            raise ValueError("the answer has no list 'events': the format has changed")
         for e in evs:
             for m in e.get("markets") or []:
                 if m.get("sportsMarketType") not in ("esports_match_winner", "moneyline") or m.get("closed"):
@@ -537,11 +579,12 @@ def open_polyus() -> pd.DataFrame:
                 if not lo or not sh:
                     continue
                 try:
-                    b = _get(f"{base}/v1/markets/{m['slug']}/bbo").get("marketData", {})
+                    b = _get(f"{base}/v1/markets/{m['slug']}/bbo")["marketData"]
                     bid = float((b.get("bestBid") or {}).get("value") or "nan")
                     ask = float((b.get("bestAsk") or {}).get("value") or "nan")
-                except Exception:
+                except Exception as e:
                     bid = ask = np.nan
+                    failed.append(repr(e)[:120])
                 start = pd.to_datetime(e.get("startTime") or m.get("gameStartTime") or e.get("startDate"), utc=True, errors="coerce")
                 rows.append({"venue": "polyus", "market": m["slug"], "event": e.get("slug"), "team": lo[0],
                              "opponent": sh[0], "league_text": None, "start": start, "bid": bid, "ask": ask,
@@ -549,7 +592,12 @@ def open_polyus() -> pd.DataFrame:
         if len(evs) < 50:
             break
         offset += 50
-    return pd.DataFrame(rows)
+    if failed and len(failed) > len(rows) / 2:
+        raise ValueError(f"{len(failed)} of {len(rows)} quotes can't be read, e.g. {failed[0]}")
+    out = pd.DataFrame(rows)
+    if len(out) and ((out["ask"] > 1).any() or (out["bid"] > 1).any()):
+        raise ValueError("prices are not in dollars: the format has changed")
+    return out
 
 
 def team_index(tg: pd.DataFrame, asof: pd.Timestamp, days: int = 180) -> dict:
@@ -673,6 +721,8 @@ def simulated_markets(now: pd.Timestamp) -> pd.DataFrame:
 
 
 MAX_SPREAD = 0.15
+LINEUP_START_S = 200  # the line-up shadow isn't started later than this in a run
+MAX_RUN_S = 360  # prices older than this when the run has finished are not logged and never picked
 
 
 def opener_flags(games: pd.DataFrame, leagues, starts, now: pd.Timestamp) -> list[bool]:
@@ -704,10 +754,10 @@ def kalshi_view(kalshi: pd.DataFrame | None, team: str, opp: str, start: pd.Time
 
 
 def busy_matches(sched: pd.DataFrame, now: pd.Timestamp, key) -> list[tuple[frozenset, pd.Timestamp]]:
-    """Matches still to be played or being played: on the schedule from 12 h ago on without a result.
-    (Finished ones are the freshness guard's business.)"""
+    """Matches still to be played or being played: on the schedule from 3 days ago on without a result. (Finished ones are the freshness
+    guard's business.) Until 2026-12-24 it was 12 h: a match whose result was entered later than that was seen by neither guard."""
     from lolbot.freshguard import finished
-    s = sched[sched["start"] > now - pd.Timedelta(hours=12)]
+    s = sched[sched["start"] > now - pd.Timedelta(hours=72)]
     s = s.drop(index=finished(s, now).index)
     for c in ("FF", "IsNullified"):  # forfeited or annulled: nothing will be played
         if c in s:
@@ -755,33 +805,90 @@ def dollars_within(levels: list, price: float, tick: float) -> float:
     return round(sum(p * q for p, q in levels if p and q and p <= price + tick + 1e-9), 2)
 
 
+def offers(d: dict) -> list:
+    """Every offer that buys this pick on its booked route now: [price per contract, contracts], best first."""
+    if d["venue"] == "polyus":
+        b = parse_polyus_book(_get(f"https://gateway.polymarket.us/v1/markets/{d['market']}/book"))
+        lv = b["asks"] if d["outcome_index"] == 0 else [[1 - p, q] for p, q in b["bids"] if p is not None]
+    else:
+        b = parse_kalshi_book(_get(f"https://api.elections.kalshi.com/trade-api/v2/markets/{d['route_market']}/orderbook"))
+        side = b["yes_bids"] if d["route"] == "no_opponent" else b["no_bids"]  # a bid for one side offers the other
+        lv = [[1 - p, q] for p, q in side if p is not None]
+    return sorted([p, q] for p, q in lv if p is not None and q)
+
+
 def add_depth(d: dict) -> dict:
     """Order book at the pick: dollars available at the signal price and within 1c and 2c of it
     (before fees). Failure is recorded, never raised."""
+    if d["venue"] not in ("polyus", "kalshi"):
+        return d
     try:
-        if d["venue"] == "polyus":
-            b = parse_polyus_book(_get(f"https://gateway.polymarket.us/v1/markets/{d['market']}/book"))
-            lv = b["asks"] if d["outcome_index"] == 0 else [[1 - p, q] for p, q in b["bids"] if p is not None]
-        elif d["venue"] == "kalshi":
-            b = parse_kalshi_book(_get(f"https://api.elections.kalshi.com/trade-api/v2/markets/{d['route_market']}/orderbook"))
-            side = b["yes_bids"] if d["route"] == "no_opponent" else b["no_bids"]  # a bid for one side offers the other
-            lv = [[1 - p, q] for p, q in side if p is not None]
-        else:
-            return d
-        lv = sorted([p, q] for p, q in lv if p is not None and q)
+        lv = offers(d)
         return {**d, "book_best": round(lv[0][0], 4) if lv else None, "book_ts": _clock().isoformat(timespec="seconds"),
                 "ladder": [[round(p, 4), q] for p, q in lv if p <= d["price"] + 0.02 + 1e-9],  # offers up to 2c worse
                 **{f"usd_{c}c": dollars_within(lv, d["price"], c / 100) for c in (0, 1, 2)}}
     except Exception as e:  # depth is a measurement, not a condition
-        return {**d, "book_error": str(e)[:200]}
+        return {**d, "book_error": str(e)[:200], "book_ts": _clock().isoformat(timespec="seconds")}
 
 
-def model_probs(model: str, mk: pd.DataFrame, mu: pd.DataFrame, now: pd.Timestamp, games, tg, pg) -> tuple[list[float], list[dict], dict]:
+# Fill check (user, 2026-12-24): the backtest buys 2 minutes after the signal, so the book of every pick is read again about 2 minutes later.
+# That price is the season's main result, the signal price is reported beside it.
+FILL_AFTER_S, FILL_LATE_S, FILL_GIVE_UP_S = 120, 300, 1200
+FILL_LOGS = ("picks", "shadow_picks", "reference_picks", "lineup_picks")
+fill_key = lambda d: (d["venue"], d["market"], d["team"], d["ts"])
+
+
+def read_fill(d: dict) -> dict:
+    """The book now: best offer on the pick's route, its cost with the fee, dollars at it and up to 1c and 2c worse, and dollars still
+    on offer within 1c of the signal price."""
+    from lolbot.backtest import kalshi_fee
+    from lolbot.polyus import taker_fee
+    lv = offers(d)
+    if not lv or not 0 < lv[0][0] < 1:
+        return {"status": "no offer"}
+    p = float(lv[0][0])
+    fee = float(kalshi_fee(np.array([p]))[0]) if d["venue"] == "kalshi" else float(taker_fee(p))
+    return {"status": "ok", "price_2m": round(p, 4), "cost_2m": round(p + fee, 4), "ladder_2m": [[round(a, 4), q] for a, q in lv if a <= p + 0.02 + 1e-9],
+            **{f"usd_{c}c_2m": dollars_within(lv, p, c / 100) for c in (0, 1, 2)}, "usd_signal_1c_2m": dollars_within(lv, d["price"], .01)}
+
+
+def fill_check(sleep=time.sleep) -> int:
+    """Second look at every pick, shadow and reference pick that has none yet -> <log>_fills.jsonl. Waits for the 2 minutes to pass. A book that
+    can't be read is tried again by the next runs, for 20 minutes. Returns the number of rows written."""
+    n = 0
+    todo = []
+    for name in FILL_LOGS:
+        done = {fill_key(d) for d in read_jsonl(PAPER / f"{name}_fills.jsonl")}
+        todo += [(pd.Timestamp(d.get("book_ts") or d["ts"]), name, d) for d in read_jsonl(PAPER / f"{name}.jsonl")
+                 if d["venue"] in ("kalshi", "polyus") and fill_key(d) not in done]
+    for t, name, d in sorted(todo, key=lambda x: x[0]):
+        wait = FILL_AFTER_S - (_clock() - t).total_seconds()
+        if wait > 0:
+            sleep(min(wait, FILL_AFTER_S))
+        late = (_clock() - t).total_seconds()
+        try:
+            row = read_fill(d) if late <= FILL_GIVE_UP_S else {"status": "not read"}
+        except Exception as e:
+            print(f"fill check {d['market']}: {type(e).__name__}: {str(e)[:150]}")
+            if late <= FILL_GIVE_UP_S - 600:  # the next run can still try
+                continue
+            row = {"status": "not read", "error": str(e)[:200]}
+        append_jsonl(PAPER / f"{name}_fills.jsonl", [{**{k: d[k] for k in ("venue", "market", "team", "ts")}, "fill_ts": _clock().isoformat(timespec="seconds"),
+                                                      "delay_s": round(late), "late": late > FILL_LATE_S, "price_signal": d["price"], "cost_signal": d["cost"], **row}])
+        n += 1
+    if n:
+        print(f"fill check: {n} picks looked at again about 2 minutes later")
+    return n
+
+
+def model_probs(model: str, mk: pd.DataFrame, mu: pd.DataFrame, now: pd.Timestamp, games, tg, pg, guess=None, kept: dict | None = None) -> tuple[list[float], list[dict], dict]:
     """Series win probability of each market row's team, from one of the two models; the inputs behind each match with
-    what is off about them (input alarm); and the trained model."""
-    kept: dict = {}
-    feats = features_for(mu, now, games, tg, pg, model=model)
-    if model == "bavg":
+    what is off about them (input alarm); and the trained model. guess and kept: the line-up shadow, which uses the primary's trained model."""
+    feats = features_for(mu, now, games, tg, pg, model=model, guess=guess)
+    if guess is not None:
+        pr = bmodel.predict_kept(feats, input_check.inputs(feats, model), kept)
+    elif model == "bavg":
+        kept = {}
         tr = bmodel.training_features()
         pr = bmodel.predict(feats, tr[tr["date"] < now], kept=kept)
     else:  # trains on games before `now` only; calibration is fitted on 2024-25
@@ -795,7 +902,7 @@ def model_probs(model: str, mk: pd.DataFrame, mu: pd.DataFrame, now: pd.Timestam
     why = input_check.check(X, feats, chk, games, now, input_check.load()[model])
     num = lambda v: None if v is None or not np.isfinite(v) else float(v)
     nm = tg.sort_values("date").drop_duplicates("team_key", keep="last").set_index("team_key")["teamname"].to_dict()
-    info = [{"ts": now.isoformat(timespec="seconds"), "model": model, "match": f"{nm.get(a, a)} vs {nm.get(b, b)} {s:%Y-%m-%d %H:%M}", "team_a": a, "team_b": b, "start": s.isoformat(), "best_of": int(bo),
+    info = [{"ts": now.isoformat(timespec="seconds"), "model": model + ("+lineup" if guess is not None else ""), "match": f"{nm.get(a, a)} vs {nm.get(b, b)} {s:%Y-%m-%d %H:%M}", "team_a": a, "team_b": b, "start": s.isoformat(), "best_of": int(bo),
              "league": lg_, "p_game_a": num(g), "p_series_a": num(p), "lineup_a": [x if isinstance(x, str) else None for x in la],
              "lineup_b": [x if isinstance(x, str) else None for x in lb], "data_to": games["date"].max().isoformat(), "data_games": len(games), "why": w,
              "inputs": {c: num(v) for c, v in x.items()}}
@@ -805,7 +912,7 @@ def model_probs(model: str, mk: pd.DataFrame, mu: pd.DataFrame, now: pd.Timestam
 
 
 def log_track(res: pd.DataFrame, pre: str, info: list[dict] | None = None, kept: dict | None = None) -> None:
-    """Writes one model's rows. pre: "" for the primary model, "reference_" for the one that runs beside it."""
+    """Writes one model's rows. pre: "" for the primary model, "reference_" for the one that runs beside it, "lineup_" for the line-up shadow."""
     # NaN is not valid JSON
     recs = [{k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in d.items()} for d in res.to_dict("records")]
     # One pick per venue and series (event): the first time the edge appears is the bet
@@ -821,7 +928,7 @@ def log_track(res: pd.DataFrame, pre: str, info: list[dict] | None = None, kept:
     if info:  # what every logged number was made from, so it can be recomputed later
         input_check.log_inputs(info, kept, {frozenset((d["team_key"], d["opp_key"])) for d in [*new, *cons, *shadow]}, PAPER)
     if pre:
-        print(f"reference model: {len(new)} new picks -> {pf}")
+        print(f"{pre[:-1]} model: {len(new)} new picks -> {pf}")
         return
     # Shadow book (part L, B4; never a pick): the same rule for major leagues on Polymarket US, first
     # edge per series. "major_early" = Kalshi not quoting; openers are logged too, flagged `opener`.
@@ -839,6 +946,17 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     now = pd.Timestamp(simulate, tz="UTC") if simulate else _clock()
     if simulate:
         log = False  # a past-day simulation never writes to the paper log
+    # Guards that can't run: matches are logged, nothing is picked, and ERRORS.txt says why (user, 2026-12-24).
+    problems: list[str] = []
+    alert = (lambda kind, text: alerts.raise_alert(kind, text, ROOT, now)) if log else (lambda kind, text: print("PROBLEM:", text))
+
+    def guard(name, fn, fallback):
+        """fn(), or the fallback plus a noted problem: a guard that crashes must never let a match through."""
+        try:
+            return fn()
+        except Exception as e:
+            problems.append(f"guard '{name}' failed: {type(e).__name__}: {str(e)[:150]}")
+            return fallback
     sf = PAPER / "strategy.json"
     if not sf.exists():
         print("No frozen strategy yet: run `python -m lolbot.live strategy` first.")
@@ -860,7 +978,7 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
             mk.append(fn())
             read.add(name)
         except Exception as e:  # one venue failing must not stop the other
-            print(f"{name}: ERROR {e}")
+            alert(f"venue {name}", f"{name} could not be read, no picks there in this run: {type(e).__name__}: {str(e)[:200]}")
     mk = pd.concat([m for m in mk if len(m)], ignore_index=True) if any(len(m) for m in mk) else pd.DataFrame()
     print(f"open match markets: {len(mk)}")
     if mk.empty:
@@ -876,6 +994,12 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     if mk.empty:
         return mk
     idx = team_index(tg, now)
+    rs, why = (None, None) if simulate else guard("schedule", lambda: load_schedule(now), (None, "the Leaguepedia schedule can't be read"))
+    problems += [why] if why else []
+    if not simulate:
+        for n in ("bridge_maps.json", "team_aliases.json"):
+            guard(n, lambda n=n: json.loads((ROOT / "data" / "leaguepedia" / n).read_text(encoding="utf-8")), None)
+    ahead = guard("schedule", lambda: with_keys(to_play(rs, now), idx) if rs is not None else None, None)
     if all_kalshi is not None:
         kp = [map_pair(t, o, idx) for t, o in zip(all_kalshi["team"], all_kalshi["opponent"])]
         all_kalshi["team_key"], all_kalshi["opp_key"] = [p[0] for p in kp], [p[1] for p in kp]
@@ -888,11 +1012,13 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     mk = mk[mk["team_key"].notna() & mk["opp_key"].notna()].copy()
     if mk.empty:
         return mk
+    none = [None] * len(mk)
     # Best-of: Polymarket titles say; Kalshi falls back to the same pairing on Polymarket, else 3.
     bo = {frozenset((a, b)): v for a, b, v in zip(mk["team_key"], mk["opp_key"], mk["best_of"]) if pd.notna(v)}
-    lp_bo = schedule_best_of(mk, idx, now)
+    lp_bo = guard("best-of", lambda: schedule_best_of(mk, idx, ahead), none)
+    mk["bo_unknown"] = [not v and frozenset((a, b)) not in bo for a, b, v in zip(mk["team_key"], mk["opp_key"], lp_bo)]  # neither source says: Bo2 and Bo5 can't be ruled out
     mk["best_of"] = [bo.get(frozenset((a, b)), v if v else 3) for a, b, v in zip(mk["team_key"], mk["opp_key"], lp_bo)]
-    mk["playoffs"] = playoff_flags(mk, idx, now)
+    mk["playoffs"] = guard("playoffs", lambda: playoff_flags(mk, idx, ahead), [False] * len(mk))
     # Regular-season Bo5 guard (H23, 2026-12-21): the model is much worse than the market there
     # (Kalshi 6h 2026: 0.607 vs 0.566, 247 series) and a stage-specific calibration failed the
     # gate. Logged but never picked until a fix passes.
@@ -904,17 +1030,21 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # League of the series (2026-12-22): the Leaguepedia tournament for this pair, else the
     # team's home league (last non-event OE league). Before, the team's last OE league was used,
     # which labels a January LCK match "DCGI" when the team's last game was that invitational.
-    ev = schedule_league(mk, idx, now)
+    ev = guard("league", lambda: schedule_league(mk, idx, ahead), none)
     mk["league"] = [e or idx[k].get("home", idx[k]["league"]) for e, k in zip(ev, mk["team_key"])]
     # Mapping confirmation (part H, 2026-12-22): pick only if Leaguepedia schedules this exact
     # pair within 6 h of the market's start in a covered competition whose league is one of the
     # two teams' home leagues or an event league. On 5,493 Kalshi markets of 2026 this halved
     # wrong maps (1.35% -> 0.66%) for 2.1 points more skips; 98.5% of right maps confirm.
-    ev6 = schedule_league(mk, idx, now, window_h=6)
+    ev6 = guard("mapping confirmation", lambda: schedule_league(mk, idx, ahead, window_h=6), none)
     mk["unconfirmed"] = [not (e and (e in EVENT_LEAGUES or e in {idx[a].get("home"), idx[b].get("home")}))
                          for e, a, b in zip(ev6, mk["team_key"], mk["opp_key"])]
+    # The market's start can lag the schedule (a match moved forward): the earlier of the two times counts, or a match that is
+    # already being played could be picked.
+    st6 = guard("start time", lambda: near_rows(mk, idx, ahead, lambda r: r.start, 6), none)
+    mk["started"] = [s is not None and s < now + pd.Timedelta(hours=min_lead) for s in st6]
     if simulate:
-        mk["unconfirmed"] = False  # the archive replay has no schedule as of then
+        mk["unconfirmed"] = mk["bo_unknown"] = False  # the archive replay has no schedule as of then
     elif mk["unconfirmed"].any():
         print(f"mapping confirmation: {int(mk['unconfirmed'].sum())} market rows not confirmed by the schedule (skipped)")
     mu = (mk.assign(pair=[tuple(sorted((a, b))) for a, b in zip(mk["team_key"], mk["opp_key"])])
@@ -942,27 +1072,30 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     # staleness test), about twice the roster-lineup gain. Per team (part L, 2026-12-23): a finished
     # Leaguepedia match of either team that is not in our games blocks the match, whatever newer games
     # other teams have. Busy-team guard (H27): so does another match of either team before this one.
-    mk["stale_team"] = mk["busy_team"] = False
-    rf = ROOT / "data" / "leaguepedia" / "schedule_recent.parquet"
-    if rf.exists() and not simulate:
-        from lolbot.freshguard import bridge_names, covered_fn, missing
-        rs, names, cache = pd.read_parquet(rf), bridge_names(), {}
-        key = lambda n: cache.setdefault(n, names[n] if names.get(n) in idx else map_team(n, idx)[0]) if isinstance(n, str) else None
-        miss = missing(rs, games, key, now, covered_fn())
-        late = (set(miss["k1"]) | set(miss["k2"])) - {None}
-        mk["stale_team"] = mk["team_key"].isin(late) | mk["opp_key"].isin(late)
-        if mk["stale_team"].any():
-            print(f"freshness guard: {int(mk['stale_team'].sum())} market rows skipped ({len(miss)} finished matches not in the data)")
-        other = busy_matches(rs, now, key)
-        mk["busy_team"] = [is_busy(other, tk, ok_, s0) for tk, ok_, s0 in zip(mk["team_key"], mk["opp_key"], mk["start"])]
-        if mk["busy_team"].any():
-            print(f"busy-team guard: {int(mk['busy_team'].sum())} market rows skipped (a team plays another match first)")
-    elif not simulate:
-        print("freshness guard: no data/leaguepedia/schedule_recent.parquet (run `lolbot.leaguepedia recent`)")
+    mk["stale_team"] = mk["busy_team"] = not simulate  # until the guards have run
+    if rs is not None:
+        def freshness():
+            from lolbot.freshguard import bridge_names, covered_fn, missing
+            names, cache = bridge_names(), {}
+            key = lambda n: cache.setdefault(n, names[n] if names.get(n) in idx else map_team(n, idx)[0]) if isinstance(n, str) else None
+            miss = missing(rs, games, key, now, covered_fn())
+            late, other = (set(miss["k1"]) | set(miss["k2"])) - {None}, busy_matches(rs, now, key)
+            return (mk["team_key"].isin(late) | mk["opp_key"].isin(late),
+                    [is_busy(other, tk, ok_, s0) for tk, ok_, s0 in zip(mk["team_key"], mk["opp_key"], mk["start"])], len(miss))
+        got = guard("freshness and busy teams", freshness, None)
+        if got is not None:
+            mk["stale_team"], mk["busy_team"], n_miss = got
+            if mk["stale_team"].any():
+                print(f"freshness guard: {int(mk['stale_team'].sum())} market rows skipped ({n_miss} finished matches not in the data)")
+            if mk["busy_team"].any():
+                print(f"busy-team guard: {int(mk['busy_team'].sum())} market rows skipped (a team plays another match first)")
     # Season-opener guard: the backtest never bet in a league's first 4 weeks (the rolling
     # rule needs 3 months of history) and on 2026 openers the model lost to the market
     # (log loss 0.654 vs 0.639). Openers are logged but never picked unless asked.
-    mk["opener"] = opener_flags(games, mk["league"], mk["start"], now)
+    mk["opener"] = guard("season opener", lambda: opener_flags(games, mk["league"], mk["start"], now), [True] * len(mk))
+    mk["guard_failed"] = bool(problems)
+    if problems:
+        alert("guards " + re.sub(r"[\d.:-]+", "", " ".join(dict.fromkeys(problems)))[:300], "NO PICKS in this run, matches are only logged: " + "; ".join(dict.fromkeys(problems)))
     L = lambda p: np.log(np.clip(p, 1e-3, 1 - 1e-3) / (1 - np.clip(p, 1e-3, 1 - 1e-3)))
     # Cheapest route (H36; in the primary strategy by the user's decision, 2026-12-22): on Kalshi the
     # same outcome can also be bought as NO on the opponent's market, at 1 - that market's YES bid.
@@ -973,79 +1106,88 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
     xf = ROOT / "data" / "prices" / "market_index.json"
     index = json.loads(xf.read_text(encoding="utf-8")) if xf.exists() else {}
     hours = lambda s: None if not s else round((now - pd.Timestamp(s)).total_seconds() / 3600, 2)
-    out: list[dict] = []
-    todo = [(pre, model, strat, r) for pre, model, p, _, _, strat in tracks for r in mk.assign(p_model=p).itertuples(index=False)]
-    for pre, model, strat, r in todo:
-        off = (model, frozenset((r.team_key, r.opp_key))) in alarm
-        s = strat.get(r.venue)
-        if s is None:
-            continue
-        mid = (r.bid + r.ask) / 2 if r.venue in ("kalshi", "polyus") else (getattr(r, "p_mkt", np.nan))
-        p_bl = 1 / (1 + np.exp(-(s["w_market"] * L(mid) + s["w_model"] * L(r.p_model))))
-        if r.venue == "kalshi":
-            if not (0 < r.ask < 1 and r.ask - r.bid <= 0.15):  # same usable-quote rule as the backtest
+    def price_all(tracks) -> list[dict]:
+        out: list[dict] = []
+        todo = [(pre, model, strat, r) for pre, model, p, _, _, strat in tracks for r in mk.assign(p_model=p).itertuples(index=False)]
+        for pre, model, strat, r in todo:
+            off = (model, frozenset((r.team_key, r.opp_key))) in alarm
+            s = strat.get(r.venue)
+            if s is None:
                 continue
-            sides = [(r.team, p_bl, r.ask + float(kalshi_fee(np.array([r.ask]))[0]))]
-        elif r.venue == "polyus":
-            from lolbot.polyus import API_TAKER_THETA, taker_fee
-            if not (r.ask - r.bid <= 0.15):  # empty or one-sided book: no executable price
-                continue
-            sides = [(r.team, p_bl, r.ask + taker_fee(r.ask)), (r.opponent, 1 - p_bl, (1 - r.bid) + taker_fee(1 - r.bid))]
-        else:
-            ask0 = r.ask if pd.notna(r.ask) else mid + 0.01
-            ask1 = (1 - r.bid) if pd.notna(r.bid) else (1 - mid) + 0.01
-            sides = [(r.team, p_bl, ask0), (r.opponent, 1 - p_bl, ask1)]
-        for team, p, cost in sides:
-            edge = p - cost
-            ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
-            signal = bool(edge >= s["min_edge"] and 0.02 < cost < 0.98 and not r.stale_team and not r.reg_bo5
-                          and not r.busy_team and not r.unconfirmed and not r.bo2 and not off)
-            pick = signal and ok_scope and (include_openers or not r.opener)
-            k_live, k_mid = kalshi_view(all_kalshi, r.team_key, r.opp_key, r.start)
-            seen_at = index.get(f"{'polymarket_us' if r.venue == 'polyus' else r.venue}|{r.market}", {})
-            # Eighth Kelly, cap 2.5% (halved 2026-12-22: H30, entry timing on Kalshi Jan-Jun, failed;
-            # docs/strategy_2027.md section 6).
-            frac = min(0.025, max(0.0, 0.125 * edge / (1 - cost))) if pick else 0.0
-            # H35 (adopted by the user 2026-12-22): entries 24-48 h before the start at half stake.
-            lead = (r.start - now).total_seconds() / 3600
-            if lead > 24:
-                frac *= 0.5
-            alt, alt_market = None, None
-            if r.venue == "kalshi" and (r.event, r.opponent) in k_bid:
-                ob, alt_market = k_bid[(r.event, r.opponent)]
-                alt = 1 - ob + float(kalshi_fee(np.array([1 - ob]))[0])
-            use_alt = alt is not None and alt < cost - 1e-9
-            price = (1 - ob) if use_alt else (r.ask if team == r.team else 1 - r.bid)
-            b0 = r.ask if team == r.team else 1 - r.bid
-            out.append({"track": pre, "model": model, "ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
-                        "event": r.event, "team": team,
-                        "vs": r.opponent if team == r.team else r.team, "league": r.league,
-                        "start": r.start.isoformat(), "team_key": r.team_key if team == r.team else r.opp_key,
-                        "opp_key": r.opp_key if team == r.team else r.team_key, "p_model": round(float(r.p_model if team == r.team else 1 - r.p_model), 4),
-                        "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
-                        "cost": round(float(alt if use_alt else cost), 4), "yes_cost": round(float(cost), 4),
-                        "route": "no_opponent" if use_alt else "direct",
-                        "route_market": alt_market if use_alt else r.market, "best_of": int(r.best_of),
-                        "bid": round(float(r.bid), 4), "ask": round(float(r.ask), 4), "edge": round(float(edge), 4), "pick": pick,
-                        "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
-                        "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team), "stale_team": bool(r.stale_team), "bo2": bool(r.bo2),
-                        "major": r.league in MAJOR_LEAGUES, "unconfirmed": bool(r.unconfirmed), "input_alarm": off,
-                        "lead_h": round(float((r.start - now).total_seconds() / 3600), 2),
-                        "cost_api": round(float(b0 + taker_fee(b0, API_TAKER_THETA)), 4) if r.venue == "polyus" else None,  # at the API fee, for the record
-                        "alt_route_cost": None if alt is None else round(alt, 4),
-                        "price": round(float(price), 4),  # before the fee, at the route that is booked
-                        "kalshi_live": k_live, "kalshi_mid": k_mid if k_mid is None or team == r.team else round(1 - k_mid, 4),
-                        "market_age_h": hours(getattr(r, "opened", None)), "first_seen": seen_at.get("first_seen"),
-                        "first_two_sided": seen_at.get("first_two_sided"),
-                        "shadow": bool(signal and r.venue == "polyus" and r.league in MAJOR_LEAGUES),
-                        "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
-    both = pd.DataFrame(out)
+            mid = (r.bid + r.ask) / 2 if r.venue in ("kalshi", "polyus") else (getattr(r, "p_mkt", np.nan))
+            p_bl = 1 / (1 + np.exp(-(s["w_market"] * L(mid) + s["w_model"] * L(r.p_model))))
+            if r.venue == "kalshi":
+                if not (0 < r.ask < 1 and r.ask - r.bid <= 0.15):  # same usable-quote rule as the backtest
+                    continue
+                sides = [(r.team, p_bl, r.ask + float(kalshi_fee(np.array([r.ask]))[0]))]
+            elif r.venue == "polyus":
+                from lolbot.polyus import API_TAKER_THETA, taker_fee
+                if not (r.ask - r.bid <= 0.15):  # empty or one-sided book: no executable price
+                    continue
+                sides = [(r.team, p_bl, r.ask + taker_fee(r.ask)), (r.opponent, 1 - p_bl, (1 - r.bid) + taker_fee(1 - r.bid))]
+            else:
+                ask0 = r.ask if pd.notna(r.ask) else mid + 0.01
+                ask1 = (1 - r.bid) if pd.notna(r.bid) else (1 - mid) + 0.01
+                sides = [(r.team, p_bl, ask0), (r.opponent, 1 - p_bl, ask1)]
+            for team, p, cost in sides:
+                edge = p - cost
+                ok_scope = s["scope"] == "all" or r.league not in MAJOR_LEAGUES
+                signal = bool(edge >= s["min_edge"] and 0.02 < cost < 0.98 and not r.stale_team and not r.reg_bo5
+                              and not r.busy_team and not r.unconfirmed and not r.bo2 and not r.bo_unknown and not r.started and not r.guard_failed and not off)
+                pick = signal and ok_scope and (include_openers or not r.opener)
+                k_live, k_mid = kalshi_view(all_kalshi, r.team_key, r.opp_key, r.start)
+                seen_at = index.get(f"{'polymarket_us' if r.venue == 'polyus' else r.venue}|{r.market}", {})
+                # Eighth Kelly, cap 2.5% (halved 2026-12-22: H30, entry timing on Kalshi Jan-Jun, failed;
+                # docs/strategy_2027.md section 6).
+                frac = min(0.025, max(0.0, 0.125 * edge / (1 - cost))) if pick else 0.0
+                # H35 (adopted by the user 2026-12-22): entries 24-48 h before the start at half stake.
+                lead = (r.start - now).total_seconds() / 3600
+                if lead > 24:
+                    frac *= 0.5
+                alt, alt_market = None, None
+                if r.venue == "kalshi" and (r.event, r.opponent) in k_bid:
+                    ob, alt_market = k_bid[(r.event, r.opponent)]
+                    alt = 1 - ob + float(kalshi_fee(np.array([1 - ob]))[0])
+                use_alt = alt is not None and alt < cost - 1e-9
+                price = (1 - ob) if use_alt else (r.ask if team == r.team else 1 - r.bid)
+                b0 = r.ask if team == r.team else 1 - r.bid
+                out.append({"track": pre, "model": model, "ts": now.isoformat(timespec="seconds"), "venue": r.venue, "market": r.market,
+                            "event": r.event, "team": team,
+                            "vs": r.opponent if team == r.team else r.team, "league": r.league,
+                            "start": r.start.isoformat(), "team_key": r.team_key if team == r.team else r.opp_key,
+                            "opp_key": r.opp_key if team == r.team else r.team_key, "p_model": round(float(r.p_model if team == r.team else 1 - r.p_model), 4),
+                            "market_mid": round(float(mid if team == r.team else 1 - mid), 4), "p_blend": round(float(p), 4),
+                            "cost": round(float(alt if use_alt else cost), 4), "yes_cost": round(float(cost), 4),
+                            "route": "no_opponent" if use_alt else "direct",
+                            "route_market": alt_market if use_alt else r.market, "best_of": int(r.best_of),
+                            "bid": round(float(r.bid), 4), "ask": round(float(r.ask), 4), "edge": round(float(edge), 4), "pick": pick,
+                            "stake": round(bankroll * frac, 2), "outcome_index": 0 if team == r.team else 1,
+                            "opener": bool(r.opener), "reg_bo5": bool(r.reg_bo5), "busy_team": bool(r.busy_team), "stale_team": bool(r.stale_team), "bo2": bool(r.bo2),
+                            "major": r.league in MAJOR_LEAGUES, "unconfirmed": bool(r.unconfirmed), "input_alarm": off,
+                            "bo_unknown": bool(r.bo_unknown), "started": bool(r.started), "guard_failed": bool(r.guard_failed),
+                            "lead_h": round(float((r.start - now).total_seconds() / 3600), 2),
+                            "cost_api": round(float(b0 + taker_fee(b0, API_TAKER_THETA)), 4) if r.venue == "polyus" else None,  # at the API fee, for the record
+                            "alt_route_cost": None if alt is None else round(alt, 4),
+                            "price": round(float(price), 4),  # before the fee, at the route that is booked
+                            "kalshi_live": k_live, "kalshi_mid": k_mid if k_mid is None or team == r.team else round(1 - k_mid, 4),
+                            "market_age_h": hours(getattr(r, "opened", None)), "first_seen": seen_at.get("first_seen"),
+                            "first_two_sided": seen_at.get("first_two_sided"),
+                            "shadow": bool(signal and r.venue == "polyus" and r.league in MAJOR_LEAGUES),
+                            "won": (float(r.sim_won) if team == r.team else 1 - float(r.sim_won)) if simulate else None})
+        return out
+
+    both = pd.DataFrame(price_all(tracks))
     if both.empty:
         return both
     res = both[both["track"] == ""].drop(columns="track").reset_index(drop=True)
     show = res.sort_values(["pick", "edge"], ascending=False)
     print(show[["venue", "team", "vs", "league", "start", "p_model", "market_mid", "p_blend", "cost", "edge", "pick",
                 "stake"]].to_string(index=False))
+    took = (_clock() - now).total_seconds()
+    if log and took > MAX_RUN_S:  # the laptop slept in the middle, or a source was very slow: these prices are old
+        alert("slow run", f"nothing logged: the prices were {took / 60:.0f} minutes old when the run was done (limit {MAX_RUN_S // 60})")
+        log = False
+        res = res.assign(pick=False)
     if log:
         PAPER.mkdir(parents=True, exist_ok=True)
         by = {pre: (info, kept) for pre, _, _, info, kept, _ in tracks}
@@ -1056,7 +1198,29 @@ def picks(min_lead: float, max_lead: float, bankroll: float, log: bool = True,
                 log_track(rf_, "reference_", *by["reference_"])
             except Exception as e:
                 print(f"reference model: ERROR while logging {e!r}")
+        # Shadow with the likeliest line-ups (B1, 2026-12-24): after the primary has logged, never instead of it, and nothing here can stop the run.
+        if cfg.get("lineup_shadow") and not simulate:
+            if (_clock() - now).total_seconds() > LINEUP_START_S:
+                print("lineup shadow: not run, this run is already slow")
+            else:
+                try:
+                    from lolbot import lineup_guess
+                    g_ = lineup_guess.Guesser(games, pg, now, mu)
+                    pm, info, kept = model_probs(primary, mk, mu, now, games, tg, pg, guess=g_, kept=by[""][1])
+                    name = primary + "+lineup"
+                    alarm.update({(name, frozenset((d["team_a"], d["team_b"]))): d["why"] for d in info if d["why"]})
+                    lu_ = pd.DataFrame(price_all([("lineup_", name, pm, info, kept, cfg["venues"])]))
+                    print(f"lineup shadow: {g_.changed} of {2 * len(mu)} line-ups differ from the primary's")
+                    if len(lu_):
+                        log_track(lu_.drop(columns="track"), "lineup_", info, kept)
+                except Exception as e:
+                    print(f"lineup shadow: ERROR {e!r}")
     return res
+
+
+def at_fill(rows: list[dict]) -> list[dict]:
+    """The rows that could be bought about 2 minutes after the pick, at that price: the season's main result."""
+    return [{**d, "cost_signal": d["cost"], "cost": d["cost_2m"], "usd_1c": d.get("usd_1c_2m")} for d in rows if d.get("fill") == "ok"]
 
 
 def group_lines(rows: list[dict]) -> list[str]:
@@ -1084,6 +1248,7 @@ def settle(name: str = "picks", out: str = "settled") -> None:
     picks_ = [d for d in read_jsonl(f) if not name.endswith("considered") or d.get("kind") == "all_series"]
     done_f = PAPER / f"{out}.jsonl"
     done = {(d["market"], d["team"], d["ts"]) for d in read_jsonl(done_f)}
+    fills = {fill_key(d): d for d in read_jsonl(PAPER / f"{name}_fills.jsonl")}
     new = []
     for p in picks_:
         if (p["market"], p["team"], p["ts"]) in done or (p.get("start") and pd.Timestamp(p["start"]) > _clock()):
@@ -1109,11 +1274,23 @@ def settle(name: str = "picks", out: str = "settled") -> None:
         except Exception as e:
             print(f"  {p['market']}: {e}")
         if won is not None:
-            new.append({**p, "won": won, "void": won not in (0.0, 1.0), "pnl_per_contract": won - p["cost"]})
+            row = {**p, "won": won, "void": won not in (0.0, 1.0), "pnl_per_contract": won - p["cost"]}
+            if name in FILL_LOGS:
+                f2 = fills.get(fill_key(p), {"status": "not read"})
+                row |= {"fill": f2["status"], "fill_late": f2.get("late"), **{k: f2.get(k) for k in ("price_2m", "cost_2m", "usd_0c_2m", "usd_1c_2m", "usd_2c_2m")}}
+                row["pnl_per_contract_2m"] = won - row["cost_2m"] if f2["status"] == "ok" else None
+            new.append(row)
     append_jsonl(done_f, new)
     allp = read_jsonl(done_f)
     if allp:
         d = pd.DataFrame(allp)
+        if name in FILL_LOGS:
+            m = pd.DataFrame(at_fill(allp))
+            left = d["fill"].value_counts().to_dict() if "fill" in d else {}
+            if len(m):
+                print(f"MAIN RESULT, bought about 2 minutes after the pick, {name}: {len(m)} of {len(d)} ({ {k: v for k, v in left.items() if k != 'ok'} or 'all read'}), flat-stake ROI {(m['won'] - m['cost']).sum() / m['cost'].sum():+.1%}")
+                print("\n".join(group_lines(at_fill(allp))))
+            print("At the signal price:")
         print(f"settled paper {name}: {len(d)}, flat-stake ROI {(d['won'] - d['cost']).sum() / d['cost'].sum():+.1%}, "
               f"won {d['won'].mean():.0%}; staked P&L {(d['stake'] * (d['won'] / d['cost'] - 1)).sum():+.2f}")
         if not name.endswith("considered"):
@@ -1140,17 +1317,44 @@ def main(argv=None) -> int:
     elif a.what == "strategy":
         write_strategy()
     elif a.what == "picks":
-        res = picks(a.min_lead, a.max_lead, a.bankroll, not a.no_log, a.include_openers, a.simulate)
+        with only_one(ROOT / "data" / "status" / "picks.lock") as mine:
+            if not mine:
+                print("another picks run is still going; nothing done")
+                return 0
+            res = picks(a.min_lead, a.max_lead, a.bankroll, not a.no_log, a.include_openers, a.simulate)
+            if not a.no_log and not a.simulate:
+                fill_check()
         if a.simulate and len(res) and res["pick"].any():
             p = res[res["pick"]]
             print(f"simulated picks: {len(p)}, won {p['won'].mean():.0%}, flat ROI {(p['won'] - p['cost']).sum() / p['cost'].sum():+.1%}")
     else:
-        settle()
-        settle("shadow_picks", "shadow_settled")
-        settle("considered", "considered_settled")  # every series, bet or not (strategy 5a)
-        settle("reference_picks", "reference_settled")
-        settle("reference_considered", "reference_considered_settled")
+        with only_one(ROOT / "data" / "status" / "settle.lock") as mine:  # the daily update and the picks task both settle
+            if not mine:
+                print("another settle run is still going; nothing done")
+                return 0
+            settle_all()
     return 0
+
+
+def settle_all() -> None:
+    settle()
+    settle("shadow_picks", "shadow_settled")
+    settle("considered", "considered_settled")  # every series, bet or not (strategy 5a)
+    settle("reference_picks", "reference_settled")
+    settle("reference_considered", "reference_considered_settled")
+    settle("lineup_picks", "lineup_settled")
+    settle("lineup_considered", "lineup_considered_settled")
+
+
+def guarded_main() -> int:
+    """A crash means no pick; it is written to ERRORS.txt."""
+    try:
+        return main()
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        alerts.raise_alert(f"crash {' '.join(sys.argv[1:2])}", f"`{' '.join(sys.argv[1:2])}` stopped with {type(e).__name__}: {str(e)[:250]}. Nothing more was logged in this run (logs/paper_picks.log)", ROOT)
+        return 1
 
 
 if __name__ == "__main__":
@@ -1159,6 +1363,6 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["picks"] and "--simulate" not in sys.argv:
         with track("paper-picks"):
             # a laptop that has just woken has no network for a while
-            wait_for_network(120, lambda: online(("api.elections.kalshi.com",)))
-            sys.exit(main())
-    sys.exit(main())
+            wait_for_network(90, lambda: online(("api.elections.kalshi.com",)))
+            sys.exit(guarded_main())
+    sys.exit(guarded_main() if sys.argv[1:2] == ["settle"] else main())

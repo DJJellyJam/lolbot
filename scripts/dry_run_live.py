@@ -90,6 +90,7 @@ sc.loc[sc.start > NOW[0] - pd.Timedelta(hours=3), ["Winner", "Team1Score", "Team
 if a.force_bo2:
     sc.loc[(sc.Team1 == a.force_bo2) | (sc.Team2 == a.force_bo2), "BestOf"] = "2"
 sc.to_parquet(tmp / "data/leaguepedia/schedule_recent.parquet", index=False)
+(tmp / "data/leaguepedia/schedule_recent.json").write_text(json.dumps({"refreshed": NOW[0].isoformat()}))
 L.ROOT, L.PAPER, L._get, L._clock = tmp, tmp / "paper", fake_get, lambda: NOW[0]
 bad = 0
 
@@ -121,7 +122,7 @@ for i in range(a.steps):
     res = r if res is None else res
     NOW[0] += pd.Timedelta(minutes=10)
 r = res
-print("\nrows by venue:", r.venue.value_counts().to_dict(), "| guards:", {g: int(r[g].sum()) for g in ("opener", "reg_bo5", "busy_team", "stale_team", "bo2", "unconfirmed", "major")})
+print("\nrows by venue:", r.venue.value_counts().to_dict(), "| guards:", {g: int(r[g].sum()) for g in ("opener", "reg_bo5", "busy_team", "stale_team", "bo2", "unconfirmed", "major", "bo_unknown", "started", "guard_failed")})
 p = r[r.pick]
 print(p[["venue", "team", "vs", "league", "best_of", "lead_h", "p_model", "market_mid", "yes_cost", "alt_route_cost", "route", "cost", "edge", "stake"]].to_string())
 k, u = r[r.venue == "kalshi"], r[r.venue == "polyus"]
@@ -135,7 +136,7 @@ check("entry is the cheaper route", bool((k.cost <= k[["yes_cost", "alt_route_co
 if a.force_bo2:
     f = r[(r.team == a.force_bo2) | (r.vs == a.force_bo2)]
     check("Bo2 guard blocks a forced Bo2", len(f) and bool(f.bo2.all()) and not f.pick.any(), f"{len(f)} rows, edges up to {f.edge.max():.3f}")
-g = p[["opener", "reg_bo5", "busy_team", "stale_team", "bo2", "unconfirmed", "major"]].any(axis=1)
+g = p[["opener", "reg_bo5", "busy_team", "stale_team", "bo2", "unconfirmed", "major", "bo_unknown", "started", "guard_failed"]].any(axis=1)
 check("no pick breaks a guard", not g.any())
 check("half stake beyond 24 h", np.allclose(p.stake, ((0.125 * p.edge / (1 - p.yes_cost)).clip(0, .025) * np.where(p.lead_h > 24, 50, 100)), atol=0.02), f"{int((p.lead_h > 24).sum())} early picks")
 z = k.dropna(subset=["p_model"])  # a Bo2 has no two-way probability
@@ -160,6 +161,11 @@ check("picks carry the part L fields", all(k in x for x in pk for k in new) and 
 check("dollars at the signal price", all(abs(x["usd_0c"] - 100 * x["price"]) < 0.6 and x["usd_0c"] < x["usd_1c"] < x["usd_2c"] for x in pk))
 check("kalshi_live agrees with the Kalshi quotes", all(x["kalshi_live"] for x in pk if x["venue"] == "kalshi"), f"Polymarket US picks with Kalshi quoting: {sum(bool(x['kalshi_live']) for x in pk if x['venue'] == 'polyus')} of {sum(x['venue'] == 'polyus' for x in pk)}")
 sh = lines("shadow_picks.jsonl")
+slept = []
+n2 = L.fill_check(sleep=lambda s: (slept.append(s), NOW.__setitem__(0, NOW[0] + pd.Timedelta(seconds=s))))
+fl = lines("picks_fills.jsonl")
+check("every pick is looked at again, once", len(fl) == len(pk) and L.fill_check(sleep=lambda s: 1 / 0) == 0, f"{len(fl)} picks, {n2} rows with shadows and reference, waited {sum(slept):.0f} s, status {pd.Series([x['status'] for x in fl]).value_counts().to_dict()}")
+check("second price, cost and dollars are logged", all(x["status"] != "ok" or (x["cost_2m"] > x["price_2m"] and x["usd_0c_2m"] > 0) for x in fl) and all(x["delay_s"] >= 120 for x in fl))
 if CFG.get("reference"):
     rp, rc = lines("reference_picks.jsonl"), lines("reference_considered.jsonl")
     rk = [(x["venue"], x["event"]) for x in rp]
@@ -175,9 +181,13 @@ check("every logged number can be recomputed from its stored inputs and model", 
 al = lines("../data/status/input_alarms.jsonl"); print("  input alarms:", len(al), [f"[{x['model']}] {x['match']}: {x['why']}" for x in al][:4], "| model files", len(list((tmp / "paper/models").glob("*.gz"))), f"{sum(f.stat().st_size for f in (tmp / 'paper/models').glob('*.gz')) / 1e3:.0f} KB")
 check("no pick has an input alarm", not any(x["input_alarm"] for x in pk + sh))
 check("shadow book: majors only, never a pick", all(x["major"] and not x["pick"] and x["venue"] == "polyus" for x in sh), f"{len(sh)} rows {[x['book'] for x in sh]}")
-NOW[0] += pd.Timedelta(days=4); L.settle(); s = lines("settled.jsonl")
+NOW[0] += pd.Timedelta(days=4)
+with contextlib.redirect_stdout(io.StringIO()):  # its output holds returns of 2026 matches: not looked at
+    L.settle(); L.settle("reference_picks", "reference_settled")
+s = lines("settled.jsonl")
+check("settled rows carry the second price", all("cost_2m" in x and x["fill"] in ("ok", "no offer", "not read") for x in s))
 if CFG.get("reference"):
-    L.settle("reference_picks", "reference_settled"); check("reference model: every pick settles", len(lines("reference_settled.jsonl")) == len(rp))
+    check("reference model: every pick settles", len(lines("reference_settled.jsonl")) == len(rp))
 check("every pick settles", len(s) == len(pk), f"{len(s)} of {len(pk)}")
 won = {m: (final[m]["result"] == "yes") for m in final}
 check("settled result matches the venue", all(bool(x["won"]) == won[x["market"]] for x in s if x["venue"] == "kalshi" and not x["void"]))

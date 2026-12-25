@@ -76,5 +76,19 @@ class Overlap(unittest.TestCase):
         self.assertEqual(set(B.to_oe_rows(g, p, {**m, "patch_gap": 0.0}, og)["patch"]), {27.01})
 
 
+class LeagueCuts(unittest.TestCase):
+    def test_each_league_from_its_own_newest_game(self):
+        import pandas as pd
+        from unittest import mock
+        from lolbot import data
+        T = lambda s: pd.Timestamp(s, tz="UTC")
+        last = pd.Series({"LPL": T("2027-01-14"), "LCK": T("2026-09-20"), "LEC": T("2027-01-11")})
+        lg = pd.Series(["LPL", "LCK", "LEC", "NEW"], index=[5, 6, 7, 8])
+        with mock.patch.object(data, "LEAGUE_CUT_DAYS", 14):  # a finished league and an unknown one: 14 days back, not to September
+            self.assertEqual(data.league_cuts(lg, last, last.max()).dt.strftime("%m-%d").tolist(), ["01-12", "12-31", "01-09", "12-31"])
+        with mock.patch.object(data, "LEAGUE_CUT_DAYS", None):
+            self.assertEqual(set(data.league_cuts(lg, last, last.max())), {T("2027-01-12")})
+
+
 if __name__ == "__main__":
     unittest.main()

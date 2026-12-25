@@ -2442,3 +2442,59 @@ Against the plain last-10 average the over/under gain is -0.020 to -0.047 everyw
 - All five right, minor: 79.4% -> 81.4% of teams (players 90.3% -> 92.5%); first 4 weeks 75.5% -> 77.9%.
 - By the pass rule the single best guess passes and the average doesn't. The interval only just excludes 0. (Losses here are 24 h before the match with older roster moves loaded; not the same set-up as the 0.5705 of the adoption gate.)
 - Not live. The live code would need the candidate log and the lineup model added; the user decides: shadow or live by January 10, or not at all. The known-lineup row shows where the value is: a confirmed lineup is worth six times as much as a better guess.
+
+## Part S (2026-12-24, evening): safety of the live code, full-week replay, line-up shadow
+
+On the user's instruction after an outside read of `live.py`. No result, return or closing price of 2026 was computed: **looks stay at about 513**.
+
+**A. Old schedule: the reviewer was right.** `picks()` never looked at the schedule's age and `run_paper_picks.ps1` ignored a failed refresh; after 12 h a match without a result left the busy guard as well. A missing file already meant no pick
+and an unreadable one stopped the run, both without a line in ERRORS.txt. Now: time of the last successful refresh stored, no picks when it is missing or over 3 h old, and any guard that can't run blocks every match.
+Found on the way and fixed: finished, forfeited or annulled matches could confirm a market; a match moved forward could be picked while being played; a missing best-of became Bo3; a result entered after 12 h was seen by neither guard (busy window
+now 72 h); the task's 9-minute limit could stop a run during a Leaguepedia outage; two settlements at once could count a pick twice; a renamed price field gave silently no markets; the daily update was tied to winter time (one hour late from March 14).
+
+**B. Failure tests:** `tests/test_failures.py`, 36 tests, one or more per case on the user's list, all in a temporary folder.
+
+**C. Full-week replay** (`scripts/replay/`: `states.py`, `week.py`, `trace.py`, `compare.py`, `blocked.py`). The real `picks()` every 10 minutes from August 1 to 9 (1,296 runs), on 184 table states built with the real update code. Matches starting August 3-9
+are compared with the bets of `h35_minor_b`. Assumed, because nobody recorded it in 2026: result on Leaguepedia 15 minutes after the end, scoreboard 45 minutes, OE two days behind, updates at 12:30 and 00:30 UTC plus short ones. Roster moves are today's list,
+as in the backtest. Predictions are computed once per table state; 12 random runs without that shortcut were identical.
+
+| | |
+|---|---|
+| Backtest bets / live picks | 61 / 47 |
+| Both | **40, all on the same side**; 16 within 10 minutes; median 3 minutes later |
+| Only the backtest | 21 |
+| Only live | 7 |
+| Entry cost, both | live 1.5c lower at the signal (the backtest adds 2 minutes and 1c); quoted price: median difference 0 |
+
+Why they differ (24 at another time, 21 only backtest, 7 only live):
+- *Live guards, 28.* Seven KeSPA Cup bets: new competition, first four weeks, which the backtest didn't exclude because it calls the KeSPA Cup minor. The others: a team still had a match to play or one whose result wasn't in the tables yet (the backtest assumes data 5
+  minutes after the end of a match, and knows real start times); a Bo2; "Galions" on Kalshi, which is Galions Sharks. After the guard lifted, most were picked an hour later at nearly the same price; the rest had lost the edge.
+- *Blend weights, 6.* The backtest used weights fitted on the months before August (Polymarket US 0.51 price / 0.44 model), live the frozen ones of all of 2026 (0.68 / 0.36), which trust the price more. This lowers the number of Polymarket US picks.
+- *Price moved between :00 and :03, 5. Model chance, 3* (newer data live; at most 1.5 points in these).
+- *Rules of the backtest, 10:* no quote younger than 10 minutes (3), match dropped because there was no quote 2 minutes after its first signal (4), window counted from the real instead of the listed start (2), match not in its data (1).
+- Model chance at the same moment: median difference 0.3 points, 90% below 1.6. All differences above 20 points are the Galions case (blocked). Largest unblocked: 20 points, Lausanne v Zephyr, three new players on August 8; the stand-in row couldn't tell which "Asta" it was.
+- **Lookalike names:** in competitions OE doesn't cover, the guards read "MT1 Esports" as T1, "The Bandits UK" as The Bandits and "Phoenix eSports" (Spain) as Team Phoenix, and block the real team's match. It can only cost picks (this week 2 minor-league bets and T1's). Not changed.
+
+**No fault found that creates a wrong pick.** To expect in 2027: about a fifth to a quarter fewer picks than the backtest, 47 against 61 in this week.
+
+**D. Fill check:** `live.fill_check`, 120 s after each pick, tried for 20 minutes; the later price is the main result (strategy 4, 5a, 5c).
+
+**Per-league cut for stand-in games** (`data.LEAGUE_CUT_DAYS`): each league from 2 days before OE's newest game of that league, at most 14 days back.
+
+| August 5 tables | Added games | Unrelated matches: median / 95% / largest | Matches of a team in an added game |
+|---|---|---|---|
+| as they were | 15 (AM) | 0.13 / 0.48 / 1.03 points (70) | none ahead |
+| OE 10 days behind on LFL and NLC | 47 | 0.15 / 0.49 / 0.58 points (56) | 3.2 median, 9.3 largest (13) |
+| for comparison: an ordinary full update | | 0.14 / 0.54 / 3.5 points (1,301) | |
+
+Unrelated matches move as much as in any daily update (the trained part is fitted again whenever a game is added). No pick changed.
+
+**Line-up shadow** (`lolbot.lineup_guess`): the candidate code moved into the package gives B1's rows again (17,598 of 17,598 identical); the model is B1's setting trained on all rows of 2021-25 and repeats B1's last fold exactly. Parity with the research on seven busy
+updates each of March and September 2025: line-ups 416 of 416, series chances of 208 matches at most 1.1e-07 apart. The first run showed 12 of 208 off by up to 4 points: "players kept" for a team without any earlier game was 0 instead of 5 (shadow only, fixed), and the check
+itself lacked the playoff flag.
+
+**New-year rehearsal** (all six moments, line-up shadow on, per-league cut on): PASSED. The moment with only LPL games in OE's 2027 file, one cut for all against the cut per league: games missing 108 / 2 of 321, teams blocked 61 / 4. **Per-league cut switched on**
+(the user's condition: small, safe, unrelated matches move a tiny amount). Both dry runs PASSED.
+
+**Final checks of part S:** 132 unit tests; main-model parity 127 of 127 (May) and 78 of 78 (June), largest difference 1.3e-07; audit 66 rules, 0 mismatches; a real short update and an unlogged picks run on the finished code went through. Open for the user: exact names only
+in the guards for competitions OE doesn't cover.

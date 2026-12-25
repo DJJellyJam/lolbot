@@ -1,6 +1,6 @@
 # lolbot: status report
 
-**Date:** 2026-12-24, 16:25 (twenty-second update, status refreshed; no new results since 12:35). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026. The one allowed test on 2026 player stats (no prices) is used.
+**Date:** 2026-12-24, 18:35 (twenty-third update). **Looks at 2026 market results so far:** about 513, unchanged. **Research stop in force:** no new betting tests on 2026. The one allowed test on 2026 player stats (no prices) is used.
 **Purpose:** estimate win probabilities for professional League of Legends matches and compare them with prices on Kalshi and Polymarket US.
 **Everything is paper only.** No orders have ever been placed, and no order layer exists.
 Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The rules: `docs/strategy_2027.md`.
@@ -9,76 +9,71 @@ Older updates: `docs/status_history.md`. Every test: `docs/research_log.md`. The
 
 | Your item | Status |
 |---|---|
-| 1. Backup | **Built and tested, waits for the USB drive.** `cryptography` is installed |
-| 2. B3 repairs | **Merged team names: on. Filled-in matches: stopped,** they move some unrelated matches by more than a tiny amount |
-| 3. Props | **Done:** entry tool, level correction, maps 1–3, 300-line rule |
-| 4. B1 lineups | **Passed, thinly.** Not live, your choice |
-| 4. B2 start of season | **No improvement found, closed** |
+| A. Old schedule file | **The reviewer was right. Fixed** |
+| B. Failure tests | **Done:** 36 tests, every case on your list |
+| C. Full-week replay | **Done:** same side in all 40 shared bets, every difference explained, no fault that creates a wrong pick |
+| D. Fill check | **Done:** the price about 2 minutes later is the main result all season |
+| Lineup guess, shadow | **Built, parity passed, switched on** in the strategy file. It starts with the picks on January 2 |
+| Partly filled OE file | **Fixed and switched on:** small, and unrelated matches move no more than on any ordinary day |
+| Filled-in matches; Ground Zero Academy | Off; separate. Recorded |
 
-**Merged team names (12 of 13 joined)**
+**A. Safety**
+- The time of the last successful schedule refresh is stored. If it is missing or over 3 hours old, matches are logged, nothing is picked, and `logs/ERRORS.txt` says why. The same goes for any guard that can't run.
+- One nuance: a missing file already meant no pick, and an unreadable one stopped the run. Neither wrote an error.
+- More faults found and fixed on the way:
+  - A cancelled or finished match could confirm a market, and a match moved forward could be picked while being played.
+  - A result entered more than 12 hours late was seen by no guard. A match without a result now blocks its teams for 3 days.
+  - A Leaguepedia outage could use up the picks task's 9 minutes, and two settlements at once could count a pick twice.
+  - The daily update would have run an hour late from March 14. The scheduled task is corrected, still at 07:30 and 19:30.
 
-| Team | ID ends in | Games under the name | Games under the ID | Shared players |
-|---|---|---|---|---|
-| Bamboo Juice | cd95db75 | 14, Jan 31–Feb 8 | 12, Apr 11–19 | 6 |
-| Bubliki | dba0639e | 15, Apr 29–Jun 2 | 31, Jun 3–Sep 22 | 5 |
-| CAG OSAKA | afc6fb70 | 2, Jan 31 | 24, Jan 31–Apr 19 | 5 |
-| Croatian Flair | 3903b4c4 | 10, Feb 19–Mar 4 | 11, Apr 15–28 | 4 |
-| DeathMark E-Sports | eeecf214 | 8, Jun 17–18 | 5, Jun 20 | 3 |
-| Dominion Goblins | e1e800dd | 6, Jul 22–Aug 12 | 12, Sep 3–10 | 4 |
-| Hooligans | 5cceaaeb | 3, Jul 28 | 12, Jul 29–Aug 19 | 5 |
-| Magyar Gamer Szövetsèg | 3bd302dc | 3, Sep 6 | 16, Sep 7–20 | 3 |
-| Only The Family | 67e41748 | 2, Aug 20 | 22, Aug 26–Sep 23 | 4 |
-| Rugby Club Havířov | 9bfb0942 | 2, Apr 22 | 45, Apr 25–Oct 11 | 3 |
-| TQ DURPA KASHLQ | b561d5c8 | 4, Feb 18–25 | 7, May 6–20 | 3 |
-| Vantex Esports | e54c4499 | 2, Feb 18 | 14, Feb 25–Mar 12 | 5 |
-| **Ground Zero Academy: left separate** | 4d0cc02b | 4, Apr 29–May 26 | 4, Aug 3–10 | **2** (Chain1, PeanutCoco) |
+**C. Replay of August 3–9** (the live code every 10 minutes, 1,296 runs from August 1; picks only)
 
-- Ground Zero Academy: Leaguepedia lists two players leaving and three arriving or moving up in July, but not every change, so the rule doesn't pass.
-- The check found a mistake of mine: Bamboo Juice's join also took in 18 games of spring 2025 with a mostly different roster. Only games since a team's last break of over 180 days are joined now.
-- It cuts blocked minor-league matches of 2026 from 331 to 288 of 3,029. Every future join is logged in `logs/team_joins.log`; doubtful ones show up in the daily status.
+| | |
+|---|---|
+| Backtest bets / live picks | 61 / 47 |
+| Both | 40, all on the same side, 16 within 10 minutes |
+| Only the backtest / only live | 21 / 7 |
+| Price quoted at the pick, both | no typical difference (median 0¢) |
 
-**How far unrelated matches move** (win chance of one map)
+| Why a bet differs (52: 24 at another time, 28 in one list only) | Bets |
+|---|---|
+| A live guard waited or blocked: mostly a match still to play or a result not in the data yet; 7 are KeSPA Cup, a new competition | 28 |
+| The backtest's own limits: no recent quote, real instead of listed start time, one match it didn't have | 10 |
+| Blend weights: the backtest used those of earlier months, live uses the frozen ones | 6 |
+| The price moved in the minutes between the two checks | 5 |
+| Slightly different win chance from newer data | 3 |
 
-| | Matches | Typical | 99% below | Largest |
-|---|---|---|---|---|
-| Merged names, 2026 | 4,380 | 0.07 points | 0.5 points | 1.1 points |
-| Filled-in matches, 2021–25, no link at all | 14,460 | 0.10 points | 1.2 points | **8.6 points** |
-| Same, only an indirect link | 2,242 | 0.33 points | 1.8 points | **19 points** |
+- **Expect fewer picks than the backtest:** 23% fewer in this one week.
+- **Assumed, not known:** how late results arrived in August 2026. Nobody recorded it, so I used 15 minutes for the result, 45 for the scoreboard and two days for OE.
+- **Lookalike names:** in small competitions OE doesn't cover, the guards mistake some teams for others ("The Bandits UK" for The Bandits, "MT1 Esports" for T1). This can only block picks, at least 2 minor-league bets in this week. I haven't changed it, see below.
 
-- The large moves come from new teams (their starting rating follows their league's level) and from changed lineup guesses. I found no bug. Accuracy on unaffected matches didn't get worse in the earlier test.
-- It would change nothing today: no covered match since December 1 is missing from OE.
-- Checks after switching the merge on: 88 of 88 unit tests, live code equal to the reference (127 of 127 matches in May on the old tables, 78 of 78 in June on the merged ones), both dry runs, all six rehearsal moments, and the audit (56 rules, 0 mismatches).
-- Calibration and blend weights are unchanged.
+**Partly filled OE file.** Leaguepedia games now fill each league from its own newest OE game, at most 14 days back.
 
-**Lineups (B1), one look at 2024–25**
-- All five starters right: 79.4% to 81.4% of minor-league teams. Log loss 0.5836 to 0.5809, −0.0027 [−0.0054, −0.0002] on 8,102 matches, calibration not worse. It passes, but only just.
-- Averaging over likely lineups doesn't beat its shuffled control, so it fails.
-- Knowing the real lineups would gain six times as much (−0.0161).
+| Rehearsal, OE has LPL games only | Before | Now |
+|---|---|---|
+| Games of 2027 missing | 108 of 321 | 2 |
+| Teams blocked | 61 | 4 |
 
-**Start of season (B2):** all five rating variants land within 0.0002 of today's model on 2022–23, and more uncertainty makes it worse. There was nothing to confirm, so its 2024–25 look is unused. The 4-week guard stays.
+Unrelated matches move 0.13–0.15 points typically and 1.0 at most in two tests. An ordinary daily update moves them 0.14 typically and up to 3.5.
 
-**Player props**
-- **Entry tool:** `python -m lolbot.prop_lines`, guide in `docs/props_entry.md`. It logs time, both chances, lineup confirmed or not, and the payout offered, and values whole entries with the players moving together.
-- **Unplayed maps:** both rules are shown and marked UNCONFIRMED until your scoring chart is here.
-- **Maps 1–3 on 2024–25, description only:** better than the adjusted last-10 average on over/under in all nine comparisons. Exact totals of kills are worse over three full maps. Overs are again too low, by 1 to 4 points.
-- **Level correction:** set on 2022–23 (half-life 150 games) and frozen. It gained a little there and moved kills by at most 6%. It hasn't been tested on later years; it runs next to the uncorrected model.
-- **300-line rule:** resamples whole matches, needs 60 of them.
+**Lineup guess.** The live code gives the same lineups as the research for 416 of 416 teams and the same win chances for 208 of 208 matches. The check first showed 12 mismatches: a fault for brand-new teams in the shadow, and a missing input in the check itself; both fixed.
+It runs after the main picks are logged. Tests confirm that when it breaks, the main picks stay exactly the same.
+
+**Final checks on the finished code:** 132 unit tests, the parity check of the main model (205 of 205 matches), the audit (66 rules, 0 mismatches), both dry runs and all six rehearsal moments passed. The main model, weights and betting rule are unchanged.
 
 **Waiting for you**
-1. The drive letter. Then, in your own PowerShell window in the project folder, run `$env:PYTHONPATH = "$PWD\src"` and `.\.venv\Scripts\python.exe -m lolbot.backup setup E:` (with your letter), and type the passphrase there. Keep a copy of it away from this laptop.
-2. Filled-in matches: leave off (my recommendation) or switch on despite the moves?
-3. Lineup guess: shadow (my recommendation: the gain is thin and the live version isn't built), live, or leave it out? It has to be settled by January 10.
-4. Ground Zero Academy: join or keep separate?
-5. PrizePicks' scoring chart.
+1. The USB drive. Then, in your own PowerShell window in the project folder, run `$env:PYTHONPATH = "$PWD\src"` and `.\.venv\Scripts\python.exe -m lolbot.backup setup E:` (with your letter), and type the passphrase there. Keep a copy of it away from this laptop.
+2. PrizePicks' scoring chart.
+3. Lookalike names: may I make the guards accept only exact names in competitions OE doesn't cover? It would free some wrongly blocked matches. The risk is missing a real match of a team written differently there. I recommend yes, if it is tested on the replay week before January 15; leaving it is safe too.
 
 ## 2. What's running
 
 | Task | When | Status |
 |---|---|---|
-| Price logger | every 10 minutes | Running, last at 16:24 today, no gap since 11:11. Missed 10:34–11:11, when the laptop slept. No LoL match market is open on Kalshi or Polymarket US yet |
+| Price logger | every 10 minutes | Running, last checked at 18:24 today, no gap since 11:11. Missed 10:34–11:11, when the laptop slept. No LoL match market is open on Kalshi or Polymarket US yet |
 | Update watcher | every 10 minutes | Running, same gap |
-| Daily update | 07:30 and 19:30 | 07:30 today succeeded. A full rerun by hand at 11:49, on the new code, had no failed steps; its only warnings are this morning's gap. Next at 19:30 |
-| Paper picks | every 10 minutes from 2027-01-02 | Ready. No picks possible in January (opener guard); first ones expected in February |
+| Daily update | 07:30 and 19:30 | 07:30 today succeeded. A short update by hand at 18:29, on tonight's finished code, went through. Next at 19:30 |
+| Paper picks | every 10 minutes from 2027-01-02 | Ready, with the new guards. No picks possible in January (opener guard); first ones expected in February |
 
 The laptop has to be signed in and on its charger. On battery Windows doesn't let tasks wake it. Today's gap came right before it was plugged in again; nothing was lost, since no match market is open, but in season such a gap loses prices for good.
 
@@ -100,8 +95,9 @@ Full text in `docs/strategy_2027.md`. Frozen from 2027-01-15.
 - **Probability:** a fixed blend of the market price and the model (Kalshi 0.641 / 0.403, Polymarket US 0.675 / 0.360).
 - **Pick:** minor leagues only, the first time the edge after fees is 6¢ or more, from 48 hours to 30 minutes before the start. Once per match and venue.
 - **Stake, for reporting only:** one eighth Kelly, at most 2.5% of the bankroll; half of that more than 24 hours before the start.
-- **No pick when:** a team's last match is missing from the data; the league is in its first 4 weeks; it is a regular-season Bo5 or any Bo2; the teams can't be confirmed on the schedule; a team plays another match first; or the input alarm fires.
-- **Beside it, never mixed in:** the previous model (`trpr`) with its own picks, and a shadow book for major leagues on Polymarket US.
+- **No pick when:** a team's last match is missing from the data; the league is in its first 4 weeks; it is a regular-season Bo5 or any Bo2; the teams can't be confirmed on the schedule; a team plays another match first; the best-of is unknown; the schedule is over 3 hours old; any guard can't run; or the input alarm fires.
+- **Result:** counted at the price about 2 minutes after the pick, with the signal price beside it.
+- **Beside it, never mixed in:** the previous model (`trpr`) and the lineup-guess shadow, each with its own picks, and a shadow book for major leagues on Polymarket US.
 
 ## 4. Current evidence
 
@@ -131,21 +127,21 @@ The market alone scores 0.5432 on that last sample. B predicts better than the p
 
 ## 5. Open problems
 
-1. **No real market yet.** The live path has only run on archived market data.
+1. **No real market yet.** The live path has only run on archived market data, now including a full week.
 2. **Schedules** of the LCK Cup, LPL and LCS aren't posted, so their names can't be checked.
 3. **New teams.** OpTic Gaming, Trace Esports and Xi Lai Gaming have no history. Their matches are skipped until their first game is in the data, then rated as newcomers.
 4. **Late data.** OE lags by days. The stand-in games recover about half of the loss, and matches of teams with a missing game are skipped.
-5. **A partly filled OE file.** If OE's 2027 file first holds one league only, the other leagues' newest stand-in games drop out until it catches up. Their teams are skipped meanwhile. The filled-in matches repair would fix this, but it is off (section 1).
+5. **Lookalike names** in small competitions block a few real matches (section 1).
 6. **No backup yet.** The price log and paper picks exist only on this laptop until the USB drive is set up.
 7. **Thin markets.** The median Kalshi market the rule bets on trades about $1,500 between entry and start.
 8. **Laptop.** Nothing runs when it is off, or asleep on battery. A small home PC is the alternative (`docs/always_on_plan.md`).
 
 ## 6. Next steps
 
-1. **You:** the five points at the end of section 1. **Me:** no new model work before the freeze, only bug checks, the first real market and the January 2 start.
+1. **You:** the three points at the end of section 1. **Me:** no new model work before the freeze, only bug checks, the first real market and the January 2 start.
 2. **December 28 on:** schedule rechecks every Monday and Thursday.
 3. **January 2:** paper picks start; the first days are checked against the rehearsal.
-4. **January 15:** freeze and tag `strategy-2027-frozen`. Its conditions (rehearsal, input alarm, audit) are met, and no live code has changed since the last fingerprint. The missing schedules aren't a condition, but I'll tell you if they are still missing.
+4. **January 15:** freeze and tag `strategy-2027-frozen`. Its conditions (rehearsal, input alarm, audit) are met on today's code. The missing schedules aren't a condition, but I'll tell you if they are still missing.
 5. **End of February:** check that the logging works. Then reviews on April 30, June 30, August 31 and October 31 with the fixed stop, keep and scale-up rules.
 
 **Settled by you:** Kalshi member; H42's 94% final read; Polymarket US **support confirmed** on 2026-12-23 that this use of its API is fine, and you have the reply saved.
